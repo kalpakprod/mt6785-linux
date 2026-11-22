@@ -228,3 +228,19 @@
 		status = "okay";
 	};
 };
+
+/*
+ * VCN33_2 is the connsys "VCN28" rail on this board: in co-clock mode the WMT
+ * driver sets it to 2.8 V and enables it while GPS or FM is on and turns it off
+ * afterwards (connectivity/common/common_main/platform/mt6785.c,
+ * consys_hw_vcn28_ctrl(), reached from wmt_func_gps_on() through GPS_PALDO;
+ * WMT_SOC.cfg has co_clock_flag=1 and wmt_gps_lna_enable=0). The stock MT6359
+ * node allows 2.8-3.5 V for it (ldo_vcn33_2_wifi/_bt in the vendor
+ * mt6359.dtsi). Without a range the regulator core rejects the change
+ * ("vcn33_2: voltage operation not allowed") and GPS runs with the rail at the
+ * bootloader's 3.5 V.
+ */
+&mt6359_vcn33_2_ldo_reg {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <3500000>;
+};
