@@ -27,10 +27,10 @@ not "Works".
 
 | Feature | State | How it was checked |
 |---|---|---|
-| Boot, flashing (`boot_a` via fastboot) | Works | kernel in `boot_a`, boots unattended |
+| Boot, flashing (`boot_a` via fastboot) | Works | kernel in `boot_a`; the v0.2.2 kernel ran 5 days without a reboot and without a kernel error after boot |
 | USB networking | Works | SSH over USB gadget Ethernet |
 | Internal storage (UFS) | Works | root filesystem on UFS |
-| Battery / charging | Partial | MT6360 charger controlled (inhibit, input limit), held at 45-50 %; the percent the gauge reports is not trusted yet |
+| Battery / charging | Partial | MT6360 charger controlled (inhibit, input limit), held at 45-50 %: 58 stops at 50 % in 5 days; the percent the gauge reports is not trusted yet |
 | Volume keys, power key | Works | evtest: GPIO volume-down, PMIC home key = volume-up |
 | Haptics (AW8622) | Works | felt on the phone; strength scaling still open |
 | Camera flash (MT6360 FLED) | Partial | channel 1 lights; channel 2 not seen yet |
@@ -42,7 +42,7 @@ not "Works".
 | Wi-Fi (gen4m) | Works | WPA3 client: 34 of 34 reboots connect and get an address, 32 of 34 reach the internet at once (two single misses, cause not known); Wi-Fi off and on works; one chip start failed in 18 |
 | Wi-Fi hotspot | Works | a laptop joins (WPA2), gets an address and reaches the internet through the phone: 41 Mbit/s down with the USB uplink; sharing the phone's own Wi-Fi connection runs at only ~7 Mbit/s |
 | Bluetooth | Partial | scan finds devices; connections not checked |
-| GPS | Partial | the engine outputs NMEA; no position fix yet |
+| GPS | Partial | the receiver starts and outputs NMEA, but tracks 0 satellites; the causes already excluded are listed in v0.2.2 |
 | 3D (Mali-G76, Panfrost) | Works | Panfrost renders on the phone |
 | Modem (calls, SMS, data) | In progress | the modem starts and waits for its file service; calls, SMS and data not checked |
 | Sensors (via SCP) | In progress | SCP bring-up |
