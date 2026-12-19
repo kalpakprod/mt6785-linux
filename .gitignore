@@ -56,6 +56,7 @@
 *.tar
 *.xz
 *.zst
+*.img
 Module.symvers
 dtbs-list
 builtin.order
@@ -64,6 +65,8 @@ modules.order
 #
 # Top-level generic files
 #
+/output
+output/
 /linux
 /modules-only.symvers
 /vmlinux
