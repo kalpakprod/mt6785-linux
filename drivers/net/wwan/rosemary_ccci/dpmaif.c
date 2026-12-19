@@ -51,18 +51,7 @@
 
 #include "rosemary_ccci.h"
 
-/* AO group: uplink at +0, downlink at +0x400 (dpmaif_reg.h:63-77) */
-#define AO_UL_CH_STA(q)		(0x000 + 4 * (q))	/* [31:16] read, words */
-#define AO_UL_CHNL_ARB0		0x01c
-#define AO_UL_CHNL_CON0(q)	(0x020 + 0x10 * (q))
-#define AO_UL_CHNL_CON1(q)	(0x024 + 0x10 * (q))
-#define AO_UL_AP_L2TIMR0	0x080
-#define AO_UL_AP_L2TIMCR0	0x084
-#define AO_UL_AP_L2TIMSR0	0x088
-#define AO_UL_APDL_L2TIMR0	0x090
-#define AO_UL_APDL_L2TIMCR0	0x094
-#define AO_UL_APDL_L2TIMSR0	0x098
-#define AO_UL_IP_BUSY_MASK	0x09c
+/* AO group: downlink at +0x400 (dpmaif_reg.h:500-525, MT6295 / !MT6297) */
 #define AO_DL_PKTINFO_CON0	0x400
 #define AO_DL_PKTINFO_CON1	0x404
 #define AO_DL_PKTINFO_CON2	0x408
@@ -70,12 +59,12 @@
 #define AO_DL_PIT_STA0		0x420
 #define AO_DL_PIT_STA1		0x424
 #define AO_DL_PIT_STA2		0x428	/* [31:16] read, [15:0] write */
-#define AO_MISC_CFG1		0x804
-#define AO_REMAP_DOMAIN		0x820
-#define AO_REMAP_CACHE		0x824
-#define AO_REMAP_BANK(i)	(0x830 + 4 * (i))
 
-/* PD group: uplink at +0, downlink at +0x100, AP misc at +0x400 */
+/* PD group: uplink at +0, downlink at +0x100, AP misc at +0x400 (dpmaif_reg.h:526-620) */
+#define PD_UL_CHNL_ARB0		0x010
+#define PD_UL_CHNL_CON0(q)	(0x020 + 0x10 * (q))
+#define PD_UL_CHNL_CON1(q)	(0x024 + 0x10 * (q))
+#define PD_UL_CHNL_STA0(q)	(0x060 + 4 * (q))	/* [15:0] read, words */
 #define PD_UL_ADD_DESC_CH(q)	(0x0b0 + 4 * (q))
 #define PD_DL_BAT_INIT		0x100
 #define PD_DL_BAT_ADD		0x104
@@ -86,54 +75,63 @@
 #define PD_DL_PIT_INIT_CON0	0x128
 #define PD_DL_PIT_INIT_CON1	0x12c
 #define PD_DL_PIT_INIT_CON2	0x130
+#define PD_DL_PIT_INIT_CON3	0x134
 #define PD_DL_DBG_STA1		0x1b4
 #define PD_DL_DBG_STA7		0x1cc
 #define PD_DL_FIFO_STA		0x358
-#define PD_WDMA_WR_CMD_CON0	0x300
-#define PD_WDMA_WR_CHNL_CON3	0x314
 #define PD_AP_UL_L2TISAR0	0x400
+#define PD_AP_UL_L2TIMR0	0x404
+#define PD_AP_UL_L2TICR0	0x408
+#define PD_AP_UL_L2TISR0	0x40c
 #define PD_AP_DL_L2TISAR0	0x450
+#define PD_AP_DL_L2TIMR0	0x454
+#define PD_AP_DL_L2TIMCR0	0x458
+#define PD_AP_DL_L2TIMSR0	0x45c
 #define PD_AP_IP_BUSY		0x460
+#define PD_AP_DLUL_IP_BUSY_MASK	0x464
 #define PD_AP_CG_EN		0x468
 
-#define INFRA_PROT_DPMAIF	BIT(10)		/* infracfg_ao_mem + 0 */
+/* Infracfg controls for the vendor !MT6297 reset and wakeup setup */
+#define DPMAIF_SLEEP_PROTECT_CTRL	BIT(4)
+#define DPMAIF_AO_RST_MASK		BIT(6)
+#define DPMAIF_PD_RST_MASK		BIT(2)
+#define DPMAIF_IP_BUSY_MASK		GENMASK(13, 12)
 
 #define HW_BUSY			BIT(31)
 #define INIT_ALLSET		BIT(0)
 
 #define UL_INT_DONE(q)		BIT(q)
-#define UL_INT_LEN_ERR		GENMASK(24, 20)
+#define UL_INT_LEN_ERR		GENMASK(19, 16)
 #define DL_INT_DONE		BIT(0)
-#define UL_INT_EN		(GENMASK(4, 0) | GENMASK(24, 10))
+#define UL_INT_EN		(GENMASK(3, 0) | GENMASK(19, 8))
 #define DL_INT_EN		(BIT(0) | BIT(1) | BIT(6))
 
 /*
- * Sizing, identical to the MT6295 vendor code (hif/dpmaif_drv.h and the
- * cezanne port's values, which the study cross-checked for this generation).
+ * Sizing, identical to the vendor !MT6297 configuration for this generation
+ * (hif/ccci_hif_dpmaif.h:60-73 and hif/ccci_hif_dpmaif.h:39-50).
  */
-#define BAT_ENTRIES		8192
+#define BAT_ENTRIES		1024
 #define PIT_ENTRIES		(2 * BAT_ENTRIES)
 #define DRB_ENTRIES		2048
-#define RX_BUFS			1024
+#define RX_BUFS			(BAT_ENTRIES - 1)
 #define RX_BUF_SIZE		3584
 #define DL_MTU			(3 * 1024 + 8)
 #define LINK_MTU_MAX		3000
-#define PIT_CHK_NUM		124
-#define BAT_CHK_NUM		62
-#define RB_PIT_CHK_NUM		64
+#define PIT_CHK_NUM		6
+#define BAT_CHK_NUM		3
 #define NUM_LINKS		22	/* ccmni0..20 plus ccmni-lan */
 #define HW_TIMEOUT_US		20000
 
-/* PIT: 4 words, bit 0 of word 0 tells a message PIT from a payload PIT */
+/* PIT: 3 words (12 bytes) on MD_GENERATION < 6297 (MT6785) */
 struct dpmaif_pit {
-	__le32 w[4];
+	__le32 w[3];
 };
 #define PIT_MSG			BIT(0)
 #define PIT_BID			GENMASK(15, 3)
 #define PIT_LEN			GENMASK(31, 16)
 #define PIT_MSG_CSUM		GENMASK(3, 2)
+#define PIT_MSG_DROP		BIT(4)
 #define PIT_MSG_CH		GENMASK(23, 16)
-#define PIT_MSG_DROP		BIT(31)
 
 struct dpmaif_bat {
 	__le32 addr, addr_ext;
@@ -154,7 +152,6 @@ struct ccci_dpmaif {
 	void __iomem *ao;		/* AO group: UL and DL */
 	void __iomem *pd;		/* PD group: UL, DL and AP misc */
 	void __iomem *md_misc;		/* the modem's own view */
-	void __iomem *infra_mem;	/* infracfg_ao_mem, one protection bit */
 	struct clk_bulk_data *clks;
 	int num_clks;
 	int irq;
@@ -233,16 +230,16 @@ static void clear_ip_busy(struct ccci_dpmaif *dp)
 
 static void dl_irq_mask(struct ccci_dpmaif *dp, bool mask)
 {
-	writel(DL_INT_DONE, dp->ao + (mask ? AO_UL_APDL_L2TIMSR0 :
-					   AO_UL_APDL_L2TIMCR0));
+	writel(DL_INT_DONE, dp->pd + (mask ? PD_AP_DL_L2TIMSR0 :
+					     PD_AP_DL_L2TIMCR0));
 	rmw(dp->ao + AO_DL_RDY_CHK_THRES, mask ? 0 : DL_INT_DONE,
 	    mask ? DL_INT_DONE : 0);
 }
 
 static void ul_irq_mask(struct ccci_dpmaif *dp, bool mask)
 {
-	writel(UL_INT_DONE(0), dp->ao + (mask ? AO_UL_AP_L2TIMSR0 :
-						AO_UL_AP_L2TIMCR0));
+	writel(UL_INT_DONE(0), dp->pd + (mask ? PD_AP_UL_L2TISR0 :
+						PD_AP_UL_L2TICR0));
 }
 
 /* ---- downlink ---------------------------------------------------------- */
@@ -301,8 +298,11 @@ static void rx_notify(struct ccci_dpmaif *dp, u32 pits)
 {
 	u32 bats = rx_refill(dp);
 
-	if (bats && hw_write(dp->pd + PD_DL_BAT_ADD, bats, false))
-		dev_err_ratelimited(dp->dev, "BAT add timeout\n");
+	if (bats) {
+		dma_wmb();
+		if (hw_write(dp->pd + PD_DL_BAT_ADD, bats, true))
+			dev_err_ratelimited(dp->dev, "BAT add timeout\n");
+	}
 	if (pits && hw_write(dp->pd + PD_DL_PIT_ADD, pits, true))
 		dev_err_ratelimited(dp->dev, "PIT add timeout\n");
 }
@@ -348,7 +348,8 @@ static void rx_payload(struct ccci_dpmaif *dp, const struct dpmaif_pit *pit)
 {
 	u32 w0 = le32_to_cpu(pit->w[0]), bid = FIELD_GET(PIT_BID, w0);
 	u32 len = FIELD_GET(PIT_LEN, w0);
-	u64 addr = (u64)le32_to_cpu(pit->w[2]) << 32 | le32_to_cpu(pit->w[1]);
+	u64 addr = (u64)(le32_to_cpu(pit->w[2]) & 0xff) << 32 |
+		   le32_to_cpu(pit->w[1]);
 	struct sk_buff *skb;
 	u64 off;
 
@@ -408,7 +409,7 @@ static int rx_poll(struct ccci_dpmaif *dp, int budget)
 
 static void tx_release(struct ccci_dpmaif *dp)
 {
-	u32 rd = (readl(dp->ao + AO_UL_CH_STA(0)) >> 16) / 2;
+	u32 rd = (readl(dp->pd + PD_UL_CHNL_STA0(0)) & 0xffff) / 2;
 
 	if (rd >= DRB_ENTRIES)
 		return;
@@ -490,6 +491,7 @@ static netdev_tx_t link_xmit(struct sk_buff *skb, struct net_device *ndev)
 	dp->drb_skb[j] = skb;
 	dp->drb_skb_dma[j] = addr;
 	dp->drb_wr = ring_next(j, DRB_ENTRIES);
+	dma_wmb();
 	/* two DRBs, counted in words */
 	if (hw_write(dp->pd + PD_UL_ADD_DESC_CH(0), 4, true))
 		dev_err_ratelimited(dp->dev, "DRB add timeout\n");
@@ -510,9 +512,9 @@ static irqreturn_t dpmaif_isr(int irq, void *data)
 {
 	struct ccci_dpmaif *dp = data;
 	u32 ul = readl(dp->pd + PD_AP_UL_L2TISAR0) &
-		 ~readl(dp->ao + AO_UL_AP_L2TIMR0);
+		 ~readl(dp->pd + PD_AP_UL_L2TIMR0);
 	u32 dl = readl(dp->pd + PD_AP_DL_L2TISAR0) &
-		 ~readl(dp->ao + AO_UL_APDL_L2TIMR0);
+		 ~readl(dp->pd + PD_AP_DL_L2TIMR0);
 	bool poll = false;
 
 	clear_ip_busy(dp);
@@ -701,30 +703,45 @@ static const struct wwan_ops dpmaif_wwan_ops = {
 
 static void hw_reset(struct ccci_dpmaif *dp)
 {
-	rmw(dp->infra_mem, INFRA_PROT_DPMAIF, 0);
-	/* DPMAIF AO reset BIT(6) and PD reset BIT(2): infracfg +0x140..0x154 */
-	writel(BIT(6), dp->md->infra + INFRA_RST0_AO);
-	writel(BIT(6), dp->md->infra + INFRA_RST1_AO);
-	writel(BIT(2), dp->md->infra + INFRA_RST0_PD);
-	writel(BIT(2), dp->md->infra + INFRA_RST1_PD);
-}
+	void __iomem *infra = dp->md->infra;
+	u32 v;
+	int count = 0;
 
-/*
- * The modem's view of its own DRAM for the downlink path: eight banks of
- * 64 MiB counted from its DRAM window, which the loader placed.
- */
-static void hw_md_remap(struct ccci_dpmaif *dp)
-{
-	u32 base = dp->md->md_mem_base;
-	int i;
+	/* vendor dpmaif_hw_reset !MT6297: protect the bus before resetting */
+	writel(DPMAIF_SLEEP_PROTECT_CTRL,
+	       infra + INFRA_TOPAXI_PROTECTEN_1_SET);
+	while ((readl(infra + INFRA_TOPAXI_PROTECT_STA1_1) &
+		DPMAIF_SLEEP_PROTECT_CTRL) != DPMAIF_SLEEP_PROTECT_CTRL) {
+		udelay(1);
+		if (++count >= 1000) {
+			dev_err(dp->dev, "DPMAIF pre-reset timeout\n");
+			break;
+		}
+	}
+	dev_dbg(dp->dev, "infracfg_topaxi_protecten_1: 0x%x\n",
+		readl(infra + INFRA_TOPAXI_PROTECTEN_1));
 
-	writel(1 << 8 | 1, dp->ao + AO_REMAP_DOMAIN);
-	writel(7 << 8 | 6, dp->ao + AO_REMAP_CACHE);
-	for (i = 0; i < 8; i++, base += SZ_64M)
-		writel((base >> 24 & 0xff) |
-		       ((base + SZ_32M) >> 8 & 0xff0000) | BIT(16) | BIT(0),
-		       dp->ao + AO_REMAP_BANK(i));
-	rmw(dp->ao + AO_MISC_CFG1, 0, BIT(0));
+	/* AO reset BIT(6) and PD reset BIT(2), preserving the other bits */
+	v = readl(infra + INFRA_RST0_AO);
+	v &= ~DPMAIF_AO_RST_MASK;
+	v |= DPMAIF_AO_RST_MASK;
+	writel(v, infra + INFRA_RST0_AO);
+	v = readl(infra + INFRA_RST1_AO);
+	v &= ~DPMAIF_AO_RST_MASK;
+	v |= DPMAIF_AO_RST_MASK;
+	writel(v, infra + INFRA_RST1_AO);
+	v = readl(infra + INFRA_RST0_PD);
+	v &= ~DPMAIF_PD_RST_MASK;
+	v |= DPMAIF_PD_RST_MASK;
+	writel(v, infra + INFRA_RST0_PD);
+	v = readl(infra + INFRA_RST1_PD);
+	v &= ~DPMAIF_PD_RST_MASK;
+	v |= DPMAIF_PD_RST_MASK;
+	writel(v, infra + INFRA_RST1_PD);
+
+	/* release the bus protection after reset */
+	writel(DPMAIF_SLEEP_PROTECT_CTRL,
+	       infra + INFRA_TOPAXI_PROTECTEN_1_CLR);
 }
 
 static int hw_irq_init(struct ccci_dpmaif *dp)
@@ -732,20 +749,20 @@ static int hw_irq_init(struct ccci_dpmaif *dp)
 	u32 v;
 
 	writel(~0, dp->pd + PD_AP_UL_L2TISAR0);
-	writel(UL_INT_EN, dp->ao + AO_UL_AP_L2TIMCR0);
-	writel((u32)~UL_INT_EN, dp->ao + AO_UL_AP_L2TIMSR0);
-	if (readl_poll_timeout(dp->ao + AO_UL_AP_L2TIMR0, v,
+	writel(UL_INT_EN, dp->pd + PD_AP_UL_L2TICR0);
+	writel((u32)~UL_INT_EN, dp->pd + PD_AP_UL_L2TISR0);
+	if (readl_poll_timeout(dp->pd + PD_AP_UL_L2TIMR0, v,
 			       (v & UL_INT_EN) != UL_INT_EN, 10, HW_TIMEOUT_US))
 		return -ETIMEDOUT;
 	writel(~0, dp->pd + PD_AP_DL_L2TISAR0);
-	writel(DL_INT_EN, dp->ao + AO_UL_APDL_L2TIMCR0);
-	writel((u32)~DL_INT_EN, dp->ao + AO_UL_APDL_L2TIMSR0);
+	writel(DL_INT_EN, dp->pd + PD_AP_DL_L2TIMCR0);
+	writel((u32)~DL_INT_EN, dp->pd + PD_AP_DL_L2TIMSR0);
 	rmw(dp->ao + AO_DL_RDY_CHK_THRES, 0x7f, (u32)~DL_INT_EN & 0x7f);
-	if (readl_poll_timeout(dp->ao + AO_UL_APDL_L2TIMR0, v,
+	if (readl_poll_timeout(dp->pd + PD_AP_DL_L2TIMR0, v,
 			       (v & DL_INT_EN) != DL_INT_EN, 10, HW_TIMEOUT_US))
 		return -ETIMEDOUT;
 	writel(~0, dp->pd + PD_AP_IP_BUSY);
-	writel(0, dp->ao + AO_UL_IP_BUSY_MASK);
+	writel(0, dp->pd + PD_AP_DLUL_IP_BUSY_MASK);
 	return 0;
 }
 
@@ -763,9 +780,6 @@ static int hw_rx_init(struct ccci_dpmaif *dp)
 	writel(DL_MTU, ao + AO_DL_PKTINFO_CON1);
 	rmw(ao + AO_DL_PKTINFO_CON2, GENMASK(31, 24), PIT_CHK_NUM << 24);
 	rmw(ao + AO_DL_RDY_CHK_THRES, GENMASK(21, 16), BAT_CHK_NUM << 16);
-	rmw(ao + AO_DL_PKTINFO_CON0, GENMASK(7, 0), RB_PIT_CHK_NUM);
-	rmw(pd + PD_DL_BAT_INIT_CON1, 0, BIT(22));
-	rmw(ao + AO_DL_RDY_CHK_THRES, 0, BIT(13));
 
 	writel(lower_32_bits(dp->bat_dma), pd + PD_DL_BAT_INIT_CON0);
 	rmw(pd + PD_DL_BAT_INIT_CON1, GENMASK(31, 24) | GENMASK(16, 0),
@@ -773,6 +787,9 @@ static int hw_rx_init(struct ccci_dpmaif *dp)
 	writel(lower_32_bits(dp->pit_dma), pd + PD_DL_PIT_INIT_CON0);
 	rmw(pd + PD_DL_PIT_INIT_CON1, GENMASK(31, 24) | GENMASK(15, 0),
 	    (upper_32_bits(dp->pit_dma) & 0xff) << 24 | PIT_ENTRIES);
+	/* Enable PIT before notifying HW; BAT is enabled after buffers are added */
+	rmw(pd + PD_DL_PIT_INIT_CON3, 0, BIT(0));
+	rmw(pd + PD_DL_BAT_INIT_CON1, BIT(16), 0);
 	ret = hw_write(pd + PD_DL_BAT_INIT, INIT_ALLSET, true);
 	if (!ret)
 		ret = hw_write(pd + PD_DL_PIT_INIT, INIT_ALLSET, true);
@@ -786,7 +803,8 @@ static int hw_rx_init(struct ccci_dpmaif *dp)
 		if (ret)
 			return ret;
 	}
-	ret = hw_write(pd + PD_DL_BAT_ADD, RX_BUFS, false);
+	dma_wmb();
+	ret = hw_write(pd + PD_DL_BAT_ADD, RX_BUFS, true);
 	if (ret)
 		return ret;
 	rmw(pd + PD_DL_BAT_INIT_CON1, 0, BIT(16));
@@ -795,10 +813,10 @@ static int hw_rx_init(struct ccci_dpmaif *dp)
 
 static void hw_tx_init(struct ccci_dpmaif *dp)
 {
-	writel(lower_32_bits(dp->drb_dma), dp->ao + AO_UL_CHNL_CON0(0));
-	rmw(dp->ao + AO_UL_CHNL_CON1(0), GENMASK(31, 24) | GENMASK(15, 0),
+	writel(lower_32_bits(dp->drb_dma), dp->pd + PD_UL_CHNL_CON0(0));
+	rmw(dp->pd + PD_UL_CHNL_CON1(0), GENMASK(31, 24) | GENMASK(15, 0),
 	    (upper_32_bits(dp->drb_dma) & 0xff) << 24 | DRB_ENTRIES * 2);
-	rmw(dp->ao + AO_UL_CHNL_ARB0, 0, BIT(0) | BIT(8));
+	rmw(dp->pd + PD_UL_CHNL_ARB0, 0, BIT(0) | BIT(8));
 }
 
 static int hw_init(struct ccci_dpmaif *dp)
@@ -815,12 +833,7 @@ static int hw_init(struct ccci_dpmaif *dp)
 	dp->drb_wr = dp->drb_rel = 0;
 	dp->rx_drop = dp->tx_stopped = false;
 
-	rmw(dp->infra_mem, 0, INFRA_PROT_DPMAIF);
 	writel(0x7f, dp->pd + PD_AP_CG_EN);
-	rmw(dp->pd + PD_WDMA_WR_CHNL_CON3, GENMASK(31, 28), 0xe << 28);
-	rmw(dp->pd + PD_WDMA_WR_CMD_CON0, GENMASK(15, 0), 0);
-	hw_md_remap(dp);
-	writel(BIT(9) | BIT(10) | BIT(15) | BIT(16), dp->ao + 0x08c);
 	ret = hw_irq_init(dp);
 	if (!ret)
 		ret = hw_rx_init(dp);
@@ -830,10 +843,16 @@ static int hw_init(struct ccci_dpmaif *dp)
 int ccci_dpmaif_start(struct ccci_md *md)
 {
 	struct ccci_dpmaif *dp = md->dp;
+	u32 v;
 	int ret, i;
 
 	if (!dp || dp->running)
 		return 0;
+	/* vendor dpmaif_late_init: wakeup source init */
+	v = readl(md->infra + INFRA_DPMAIF_CTRL_REG);
+	v |= DPMAIF_IP_BUSY_MASK;
+	v &= ~BIT(13);	/* MD to AP wakeup event */
+	writel(v, md->infra + INFRA_DPMAIF_CTRL_REG);
 	ret = clk_bulk_prepare_enable(dp->num_clks, dp->clks);
 	if (ret)
 		return ret;
@@ -905,10 +924,6 @@ static int dpmaif_probe_one(struct ccci_md *md, struct platform_device *pdev)
 	dp->md_misc = devm_platform_ioremap_resource_byname(pdev, "pd-md-misc");
 	if (IS_ERR(dp->md_misc))
 		return PTR_ERR(dp->md_misc);
-	dp->infra_mem = devm_ioremap(dev, 0x10002000, 0x1000);
-	if (!dp->infra_mem)
-		return -ENOMEM;
-
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(40));
 	if (ret)
 		return ret;

@@ -381,6 +381,32 @@ static void port_destroy(struct ccci_md *md, int i)
  * exists from probe on, because the file service has to be openable before the
  * modem boots (the daemon holds it while it waits for the first handshake).
  */
+/*
+ * modemd opens ccci_fs, ccci_rpc, ccci_sys and ccci_status before it serves
+ * the modem. The modem replies to HS1 (and sends its first FS/RPC requests)
+ * immediately after the runtime data goes out; if those ports are not open
+ * yet, their RX is dropped as "closed" and the modem waits until the HS2/assert
+ * timeout. Wait for them before the boot starts.
+ */
+bool ccci_ports_ready(struct ccci_md *md)
+{
+	static const char *const needed[] = {
+		"ccci_fs", "ccci_rpc", "ccci_sys", "ccci_status",
+	};
+	int i, j;
+
+	for (i = 0; i < ARRAY_SIZE(needed); i++) {
+		for (j = 0; j < md->num_ports; j++) {
+			if (!strcmp(port_cfg[j].name, needed[i]))
+				break;
+		}
+		if (j == md->num_ports ||
+		    !atomic_read(&md->ports[j].users))
+			return false;
+	}
+	return true;
+}
+
 int ccci_ports_init(struct ccci_md *md)
 {
 	int i, ret;

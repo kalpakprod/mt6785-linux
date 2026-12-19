@@ -620,6 +620,8 @@
 	pmic_clock_buffer_ctrl: pmic_clock_buffer_ctrl { };
 	smart_pa: smart_pa { };
 	subpmic_pmu_eint: subpmic_pmu_eint { };
+	swtp: swtp { };
+	swtp_1: swtp_1 { };
 	tcpc_pd: tcpc_pd { };
 	thermal_message: thermal_message { };
 	touch: touch { };

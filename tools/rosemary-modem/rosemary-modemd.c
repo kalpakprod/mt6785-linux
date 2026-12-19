@@ -118,13 +118,17 @@
  *
  * (command, seconds to keep retrying it): the AT task starts a moment after the
  * handshake, the SMS task (CMGF) only after the SIM is up.
+ *
+ * AT+CFUN=4 (airplane mode: radio off, SIM powered) is required on this modem
+ * so that it enables VSIM1 over PMIC and reads the SIM; AT+CFUN=0 powers VSIM1
+ * off and leaves AT+CPIN? failing with +CME ERROR: 10.
  */
 static const struct {
 	const char *cmd;
 	int retry;
 } at_init[] = {
 	{ "AT", 30 }, { "AT+CMEE=1", 0 }, { "AT+ESIMS=1", 0 }, { "AT+EBOOT=0", 0 },
-	{ "AT+CFUN=0", 0 }, { "AT+CMGF=0", 30 },
+	{ "AT+CFUN=4", 0 }, { "AT+CMGF=0", 30 },
 };
 
 #define AT_STEPS ((int)(sizeof(at_init) / sizeof(*at_init)))

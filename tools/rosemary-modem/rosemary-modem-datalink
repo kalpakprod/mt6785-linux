@@ -34,6 +34,12 @@ find_wwandev() {
 	return 1
 }
 
+# The WWAN core already creates the default data link (wwan0) for linkid 0;
+# if any modem data link exists, there is nothing left to create.
+for n in /sys/class/net/*; do
+	[ -e "$n/md_interface" ] && exit 0
+done
+
 if [ -e "/sys/class/net/$NAME" ]; then
 	# already there: make sure it is one of ours, so a name clash with a real
 	# interface is reported instead of silently ignored
