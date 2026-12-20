@@ -110,10 +110,6 @@ static struct snd_soc_jack_pin mt6785_mt6359_jack_pins[] = {
 		.pin = "Headphone Jack",
 		.mask = SND_JACK_HEADPHONE,
 	},
-	{
-		.pin = "Headset Mic",
-		.mask = SND_JACK_MICROPHONE,
-	},
 };
 
 /* The codec's accessory detection, found through mediatek,accdet at probe */
