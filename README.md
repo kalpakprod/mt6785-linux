@@ -23,31 +23,32 @@ left. Issues and pull requests with board files are welcome.
 ## Status on rosemary (POCO M5s)
 
 "Works" means checked on the phone, with the evidence named. Anything not checked on the phone is
-not "Works".
+not "Works". Legend: ✅ works, 🟡 partial / in progress, ⬜ untested.
 
 | Feature | State | How it was checked |
 |---|---|---|
-| Boot, flashing (`boot_a` via fastboot) | Works | kernel in `boot_a`; the v0.2.2 kernel ran 5 days without a reboot and without a kernel error after boot |
-| USB networking | Works | SSH over USB gadget Ethernet |
-| Internal storage (UFS) | Works | root filesystem on UFS |
-| Battery / charging | Partial | MT6360 charger controlled (inhibit, input limit), held at 45-50 %: 58 stops at 50 % in 5 days; the percent the gauge reports is not trusted yet |
-| Volume keys, power key | Works | evtest: GPIO volume-down, PMIC home key = volume-up |
-| Haptics (AW8622) | Works | felt on the phone; strength scaling still open |
-| Camera flash (MT6360 FLED) | Partial | channel 1 lights; channel 2 not seen yet |
-| Screen (S6E8FC0 AMOLED, DSI) | Works | 35 of 35 bootloader boots with picture, webcam photo of each; a rare dark-screen fault (2 of ~70 boots before v0.2.0) is not shown gone |
-| Brightness | Works | levels checked on the phone |
-| Touchscreen (FT3418) | Works | touches reported on the phone |
-| Audio | In progress | sound card registers; the audio DSP firmware stalls, no playback |
-| Cameras | Partial | 8 MP IMX355: raw RAW10 frames in memory, colour bars decode correctly; 64 MP OV64B40: chip id read, no frames; no image processing, no focus |
-| Wi-Fi (gen4m) | Works | WPA3 client: 34 of 34 reboots connect and get an address, 32 of 34 reach the internet at once (two single misses, cause not known); Wi-Fi off and on works; one chip start failed in 18 |
-| Wi-Fi hotspot | Works | a laptop joins (WPA2), gets an address and reaches the internet through the phone: 41 Mbit/s down with the USB uplink; sharing the phone's own Wi-Fi connection runs at only ~7 Mbit/s |
-| Bluetooth | Partial | scan finds devices; connections not checked |
-| GPS | Partial | the receiver starts and outputs NMEA, but tracks 0 satellites; the causes already excluded are listed in v0.2.2 |
-| 3D (Mali-G76, Panfrost) | Works | Panfrost renders on the phone |
-| Modem (calls, SMS, data) | In progress | the modem starts and waits for its file service; calls, SMS and data not checked |
-| Sensors (via SCP) | In progress | SCP bring-up |
-| Fingerprint | In progress | not working yet |
-| SD card, IR, NFC, FDE, USB OTG | Untested | |
+| Boot, flashing (`boot_a` via fastboot) | ✅ Works | kernel in `boot_a`; the v0.2.2 kernel ran 5 days without a reboot and without a kernel error after boot |
+| USB networking | ✅ Works | SSH over USB gadget Ethernet |
+| Internal storage (UFS) | ✅ Works | root filesystem on UFS |
+| Battery / charging | 🟡 Partial | MT6360 charger controlled (inhibit, input limit), held at 45-50 %: 58 stops at 50 % in 5 days; the percent the gauge reports is not trusted yet |
+| Volume keys, power key | ✅ Works | evtest: GPIO volume-down, PMIC home key = volume-up |
+| Haptics (AW8622) | ✅ Works | felt on the phone; strength scaling still open |
+| Camera flash (MT6360 FLED) | 🟡 Partial | channel 1 lights; channel 2 not seen yet |
+| Screen (S6E8FC0 AMOLED, DSI) | ✅ Works | 35 of 35 bootloader boots with picture, webcam photo of each; a rare dark-screen fault (2 of ~70 boots before v0.2.0) is not shown gone |
+| Brightness | ✅ Works | levels checked on the phone |
+| Touchscreen (FT3418) | ✅ Works | touches reported on the phone |
+| Audio | 🟡 In progress | sound card registers; the audio DSP firmware stalls, no playback |
+| Cameras | 🟡 Partial | 8 MP IMX355: raw RAW10 frames in memory, colour bars decode correctly; 64 MP OV64B40: chip id read, no frames; no image processing, no focus |
+| Wi-Fi (gen4m) | ✅ Works | WPA2 client via NetworkManager: auto-connects on boot, and reconnects and scans after suspend/resume (3/3 cycles); earlier: 34/34 reboots connect and get an address, 32 of 34 reach the internet at once (two single misses, cause not known); Wi-Fi off and on works; one chip start failed in 18 |
+| Wi-Fi hotspot | ✅ Works | a laptop joins (WPA2), gets an address and reaches the internet through the phone: 41 Mbit/s down with the USB uplink; sharing the phone's own Wi-Fi connection runs at only ~7 Mbit/s |
+| Bluetooth | 🟡 Partial | scan finds devices; connections not checked |
+| GPS | 🟡 Partial | the receiver starts and outputs NMEA, but tracks 0 satellites; the causes already excluded are listed in v0.2.2 |
+| 3D (Mali-G76, Panfrost) | ✅ Works | Panfrost renders on the phone |
+| Modem (mobile data) | ✅ Works | auto-starts at boot through ModemManager (`mtk-ccmni`) and NetworkManager (`3 (3data)`); registers on 2G/EDGE, gets an IP and default route, and stays connected across 3/3 suspend/resume cycles |
+| Modem (calls, SMS) | 🟡 In progress | modem registers and attaches; calls and SMS not checked |
+| Sensors (via SCP) | 🟡 In progress | SCP bring-up |
+| Fingerprint | 🟡 In progress | not working yet |
+| SD card, IR, NFC, FDE, USB OTG | ⬜ Untested | not checked yet |
 
 ## Branches
 
