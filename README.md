@@ -44,7 +44,7 @@ not "Works". Legend: ✅ works, 🟡 partial / in progress, ⬜ untested.
 | Bluetooth | 🟡 Partial | scan finds devices; connections not checked |
 | GPS | 🟡 Partial | the receiver starts and outputs NMEA, but tracks 0 satellites; the causes already excluded are listed in v0.2.2 |
 | 3D (Mali-G76, Panfrost) | ✅ Works | Panfrost renders on the phone |
-| Modem (mobile data) | ✅ Works | auto-starts at boot through ModemManager (`mtk-ccmni`) and NetworkManager (`3 (3data)`); `rosemary-modemd` sets `AT+ERAT=6,0` so it registers LTE automatically, gets an IPv4 address and default route on `wwan0` (metric 700), and carries traffic (operator HTTP response reached); 2G/EDGE fallback and suspend/resume reconnect work |
+| Modem (4G LTE mobile data) | ✅ Works | 4G LTE data works for internet: auto-starts at boot through ModemManager (`mtk-ccmni`) and NetworkManager (`3 (3data)`); `rosemary-modemd` sets `AT+ERAT=6,0` so it registers on 4G LTE automatically (access tech `lte`, home registration), gets an IPv4 address and default route on `wwan0` (metric 700), and carries traffic (operator HTTP response reached); 2G/EDGE fallback and suspend/resume reconnect work |
 | Modem (calls, SMS) | 🟡 In progress | modem registers and attaches; calls and SMS not checked |
 | Sensors (via SCP) | 🟡 In progress | SCP bring-up |
 | Fingerprint | 🟡 In progress | not working yet |
