@@ -37,7 +37,31 @@ find_wwandev() {
 # The WWAN core already creates the default data link (wwan0) for linkid 0;
 # if any modem data link exists, there is nothing left to create.
 for n in /sys/class/net/*; do
-	[ -e "$n/md_interface" ] && exit 0
+	[ -e "$n/md_interface" ] || continue
+	name=$(basename "$n")
+	# ModemManager's port probe ignores a net port that is administratively
+	# down, and the driver refuses to open it until DPMAIF is running. Retry
+	# until the modem has booted instead of silently exiting with it down.
+	i=0
+	while ! ip link set "$name" up 2>/dev/null; do
+		i=$((i + 1))
+		if [ "$i" -ge 150 ]; then
+			echo "$name: data path did not come up (modem not ready?)" >&2
+			exit 0
+		fi
+		sleep 0.2
+	done
+	# ModemManager runs after this unit; let modemd finish the AT init first.
+	i=0
+	while [ ! -e /run/rosemary-modem/at-ready ]; do
+		i=$((i + 1))
+		if [ "$i" -ge 225 ]; then
+			echo "timed out waiting for /run/rosemary-modem/at-ready" >&2
+			exit 0
+		fi
+		sleep 0.2
+	done
+	exit 0
 done
 
 if [ -e "/sys/class/net/$NAME" ]; then
