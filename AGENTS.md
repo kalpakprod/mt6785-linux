@@ -14,3 +14,10 @@ https://github.com/sysretq0/advan-x1-linux/commit/1b857e6b018c28125b242205c670c8
 The `dtbs` target currently fails on the unrelated `mt6785-xiaomi-begonia-*`
 device trees (`dither0_out` not found). Build `Image modules` and the rosemary
 DTB separately when validating changes.
+
+## Charge control
+
+`poco-charge-limit` (`tools/charge-limit/`) stops charging at 88 % by writing
+`inhibit-charge` to the MT6360 `charge_behaviour`, resumes at 40 % with `auto`,
+and reads capacity from `mt6359_fg`. Do not source the percentage from the
+voltage-only `fuel-gauge` supply.

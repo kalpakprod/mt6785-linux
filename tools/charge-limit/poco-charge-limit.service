@@ -1,0 +1,15 @@
+[Unit]
+Description=POCO M5s charge limiter (stop at 88 %, resume at 40 %)
+After=sysinit.target local-fs.target
+ConditionPathExists=/sys/class/power_supply/mt6359_fg/capacity
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/poco-charge-limit
+Restart=always
+RestartSec=5
+Nice=5
+StateDirectory=poco-charge-limit
+
+[Install]
+WantedBy=multi-user.target

@@ -30,7 +30,7 @@ not "Works". Legend: ✅ works, 🟡 partial / in progress, ⬜ untested.
 | Boot, flashing (`boot_a` via fastboot) | ✅ Works | kernel in `boot_a`; the v0.2.2 kernel ran 5 days without a reboot and without a kernel error after boot |
 | USB networking | ✅ Works | SSH over USB gadget Ethernet |
 | Internal storage (UFS) | ✅ Works | root filesystem on UFS |
-| Battery / charging | 🟡 Partial | MT6360 charger controlled (inhibit, input limit), held at 45-50 %: 58 stops at 50 % in 5 days; the percent the gauge reports is not trusted yet |
+| Battery / charging | 🟡 Partial | MT6360 charger controlled (inhibit, input limit); MT6359 gauge capacity now matches its coulomb counter (~82 %) and stays stable across reboots; `poco-charge-limit` stops at 88 % (`inhibit-charge`) and resumes at 40 % (`auto`) (host-tested; first 88 % stop awaits a full charge) |
 | Volume keys, power key | ✅ Works | evtest: GPIO volume-down, PMIC home key = volume-up |
 | Haptics (AW8622) | ✅ Works | felt on the phone; strength scaling still open |
 | Camera flash (MT6360 FLED) | 🟡 Partial | channel 1 lights; channel 2 not seen yet |
@@ -44,7 +44,7 @@ not "Works". Legend: ✅ works, 🟡 partial / in progress, ⬜ untested.
 | Bluetooth | 🟡 Partial | scan finds devices; connections not checked |
 | GPS | 🟡 Partial | the receiver starts and outputs NMEA, but tracks 0 satellites; the causes already excluded are listed in v0.2.2 |
 | 3D (Mali-G76, Panfrost) | ✅ Works | Panfrost renders on the phone |
-| Modem (mobile data) | ✅ Works | auto-starts at boot through ModemManager (`mtk-ccmni`) and NetworkManager (`3 (3data)`); registers on 2G/EDGE, gets an IP and default route, and stays connected across 3/3 suspend/resume cycles |
+| Modem (mobile data) | ✅ Works | auto-starts at boot through ModemManager (`mtk-ccmni`) and NetworkManager (`3 (3data)`); `rosemary-modemd` sets `AT+ERAT=6,0` so it registers LTE automatically, gets an IPv4 address and default route on `wwan0` (metric 700), and carries traffic (operator HTTP response reached); 2G/EDGE fallback and suspend/resume reconnect work |
 | Modem (calls, SMS) | 🟡 In progress | modem registers and attaches; calls and SMS not checked |
 | Sensors (via SCP) | 🟡 In progress | SCP bring-up |
 | Fingerprint | 🟡 In progress | not working yet |
