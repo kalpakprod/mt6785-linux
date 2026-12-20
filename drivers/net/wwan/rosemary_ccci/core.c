@@ -38,6 +38,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/pm_wakeup.h>
 #include <linux/pm_domain.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
@@ -2244,6 +2245,9 @@ static int rosemary_ccci_probe(struct platform_device *pdev)
 	 * far did. stop_after still decides how far the boot goes (m2 by default, m4 for a
 	 * full run to "ready").
 	 */
+	/* The MD must survive s2idle: it is the AP's wakeup path for cellular. */
+	device_init_wakeup(dev, true);
+
 	if (stage_limit() >= 2) {
 		dev_info(dev, "probed: starting the modem now (stop_after %s), as stock does at probe\n",
 			 stop_after ?: "?");
