@@ -34,7 +34,7 @@ not "Works". Legend: ✅ works, 🟡 partial / in progress, ⬜ untested.
 | Volume keys, power key | ✅ Works | evtest: GPIO volume-down, PMIC home key = volume-up |
 | Haptics (AW8622) | ✅ Works | felt on the phone; strength scaling still open |
 | Camera flash (MT6360 FLED) | 🟡 Partial | channel 1 lights; channel 2 not seen yet |
-| Screen (S6E8FC0 AMOLED, DSI) | ✅ Works | 35 of 35 bootloader boots with picture, webcam photo of each; a rare dark-screen fault (2 of ~70 boots before v0.2.0) is not shown gone |
+| Screen (S6E8FC0 AMOLED, DSI) | ✅ Works | MediaTek DRM/KMS drives the panel (`mediatek-drm`, `DSI-1`, 1080x2400@60) and phoc uses `/dev/dri/mediatek-card`; backlight works and the display domain/clocks are managed by DRM; 35 of 35 bootloader boots with picture, webcam photo of each; a rare dark-screen fault (2 of ~70 boots before v0.2.0) is not shown gone |
 | Brightness | ✅ Works | levels checked on the phone |
 | Touchscreen (FT3418) | ✅ Works | touches reported on the phone |
 | Audio | 🟡 In progress | sound card registers; the audio DSP firmware stalls, no playback |
