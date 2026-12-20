@@ -140,6 +140,19 @@ int main(int argc, char **argv)
 	       mt6359_uah_to_capacity(2250000 + 56000, 5000000), 46);
 	expect("capacity never above 100", mt6359_uah_to_capacity(9000000, 5000000), 100);
 	expect("capacity never below 0", mt6359_uah_to_capacity(-900000, 5000000), 0);
+	/*
+	 * Anchored charge arithmetic: base_car is raw counts, not converted uAh, and the
+	 * counter delta is converted before adding to the anchor's uAh. At 82 % (4.1 Ah)
+	 * anchored at 3000000 counts, +100000 counts is +8500 uAh and still 82 %, not a
+	 * drop to 17 % from subtracting raw counts from uAh.
+	 */
+	expect("anchored: +100000 counts keeps 82 %",
+	       mt6359_uah_to_capacity(
+		       mt6359_anchored_uah(4100000, 3000000, 3100000, 5), 5000000), 82);
+	expect("anchored: raw base and delta in uAh",
+	       mt6359_anchored_uah(4100000, 3000000, 3100000, 5), 4108500);
+	expect("anchored: -100000 counts",
+	       mt6359_anchored_uah(4100000, 3000000, 2900000, 5), 4091500);
 
 	if (planted) {
 		/* With a planted constant one of the values above must have failed. */
