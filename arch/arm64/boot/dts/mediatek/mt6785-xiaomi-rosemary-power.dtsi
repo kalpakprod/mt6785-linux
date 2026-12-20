@@ -32,6 +32,16 @@
  * the rosemary dts), big cores 6-7 on VPROC1 ("vproc_b"). Without them mediatek-cpufreq and
  * mtk-ccifreq never probe (no cpufreq on the phone, ccifreq deferred, 15.11.2026).
  */
+/*
+ * SIM1 supply.  The modem uses MT6359 VSIM1 and expects it to be powered
+ * whenever the MD is up; mainline has no PMIC RPC for VSIM1, so Linux owns
+ * the rail from boot.  Without this a cold boot leaves VSIM1 off and the
+ * modem reports +CME ERROR: 10 / +ESIMS: 0 (SIM missing).
+ */
+&mt6359_vsim1_ldo_reg {
+	regulator-always-on;
+};
+
 &cci { proc-supply = <&mt6359_vproc2_buck_reg>; };
 &cpu0 { proc-supply = <&mt6359_vproc2_buck_reg>; };
 &cpu1 { proc-supply = <&mt6359_vproc2_buck_reg>; };
