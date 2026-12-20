@@ -21,6 +21,8 @@ changed line in the sources below says which row of the delta table
 > modem, so it must stay away from the port (`ID_MM_DEVICE_IGNORE`) until the owner says otherwise.
 > Checks are the read-only ones: `AT`, `ATI`, `AT+CGMR`, `AT+CPIN?`, `AT+CSQ`, `AT+CFUN?`,
 > `AT+CREG?`, `AT+CEREG?`, `AT+COPS?`, `AT+CGDCONT?`.
+> `AT+ERAT=6,0` is sent during init while `AT+CFUN=4` holds the radio off; it only stores
+> the RAT preference (2G+3G+4G, LTE capable) and does not register or send billable traffic.
 
 ## Files
 

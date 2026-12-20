@@ -125,13 +125,19 @@
  * AT+CFUN=4 (airplane mode: radio off, SIM powered) is required on this modem
  * so that it enables VSIM1 over PMIC and reads the SIM; AT+CFUN=0 powers VSIM1
  * off and leaves AT+CPIN? failing with +CME ERROR: 10.
+ *
+ * AT+ERAT=6,0 selects 2G+3G+4G (ERAT RAT mode 6 = LTE preferred/all RATs; the
+ * modem's shipped default was 2 = GSM+UMTS only, which kept it on EDGE). It only
+ * stores the RAT preference while CFUN=4 keeps the radio off, so ModemManager
+ * comes up on LTE without an extra registration here.
  */
 static const struct {
 	const char *cmd;
 	int retry;
 } at_init[] = {
 	{ "AT", 30 }, { "AT+CMEE=1", 0 }, { "AT+ESIMS=1", 0 }, { "AT+EBOOT=0", 0 },
-	{ "AT+CFUN=4", 0 }, { "AT+EDALLOW=1", 0 }, { "AT+CMGF=0", 30 },
+	{ "AT+CFUN=4", 0 }, { "AT+ERAT=6,0", 0 }, { "AT+EDALLOW=1", 0 },
+	{ "AT+CMGF=0", 30 },
 };
 
 #define AT_STEPS ((int)(sizeof(at_init) / sizeof(*at_init)))
