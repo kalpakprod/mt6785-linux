@@ -315,9 +315,11 @@
 		 * Main charger. 6.5 V input over-voltage: the phone runs from a 5 V
 		 * USB port as a server and nothing here negotiates a higher voltage;
 		 * the vendor tree's fast-charge path (LN8000/BQ2597x pumps) stays
-		 * unused. The loader's values (ICHG 2 A, AICR 0.5 A, CV 4.45 V, read
-		 * from the vendor DT mt6360 node) remain until user space changes
-		 * them; the charge limit uses charge_behaviour (CHG_EN).
+		 * unused. The MT6360 powers up with conservative defaults (ICHG
+		 * 500 mA, CV 4.35 V) and the driver only sets VINOVP and the input
+		 * limit selection, so user space (poco-charge-limit) programs the
+		 * vendor values (ICHG 2 A, CV 4.45 V, AICR 2 A) and uses
+		 * charge_behaviour (CHG_EN) for the 88 % / 40 % charge limit.
 		 */
 		charger {
 			compatible = "mediatek,mt6360-chg";
