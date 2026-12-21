@@ -17,6 +17,9 @@ make_sysfs() {
 	echo USB > "$root/mt6360-charger/type"
 	echo 1 > "$root/mt6360-charger/online"
 	echo "[auto] inhibit-charge" > "$root/mt6360-charger/charge_behaviour"
+	echo 500000 > "$root/mt6360-charger/constant_charge_current"
+	echo 4350000 > "$root/mt6360-charger/constant_charge_voltage"
+	echo 1000000 > "$root/mt6360-charger/input_current_limit"
 	echo Battery > "$root/fuel-gauge/type"
 	echo 3878000 > "$root/fuel-gauge/voltage_now"
 	echo Battery > "$root/mt6359_fg/type"
@@ -89,6 +92,30 @@ echo "[auto] inhibit-charge" > "$root/mt6360-charger/charge_behaviour"
 run_once "$root" "$work/run-br2" "$none" 40
 check "bracketed active auto recognized" \
 	"$(cat "$root/mt6360-charger/charge_behaviour")" "[auto] inhibit-charge"
+
+# Charger parameters: the MT6360 power-up defaults (500 mA / 4.35 V) must be
+# replaced with the fast-charge settings.
+root=$(make_sysfs gauge-first)
+run_once "$root" "$work/run-chg" "$none" 60
+check "ICHG programmed to 2 A" \
+	"$(cat "$root/mt6360-charger/constant_charge_current")" "2000000"
+check "CV programmed to 4.45 V" \
+	"$(cat "$root/mt6360-charger/constant_charge_voltage")" "4450000"
+check "AICR programmed to 2 A" \
+	"$(cat "$root/mt6360-charger/input_current_limit")" "2000000"
+check "charge behaviour still auto at 60 %" \
+	"$(cat "$root/mt6360-charger/charge_behaviour")" "[auto] inhibit-charge"
+
+# Config overrides for the charger parameters.
+root=$(make_sysfs gauge-first)
+printf 'ICHG=1500000\nCV=4400000\nAICR=1500000\n' > "$work/conf-chg"
+run_once "$root" "$work/run-chg-conf" "$work/conf-chg" 60
+check "config ICHG override" \
+	"$(cat "$root/mt6360-charger/constant_charge_current")" "1500000"
+check "config CV override" \
+	"$(cat "$root/mt6360-charger/constant_charge_voltage")" "4400000"
+check "config AICR override" \
+	"$(cat "$root/mt6360-charger/input_current_limit")" "1500000"
 
 # Config override: HIGH=50 LOW=45 reproduces the older proposal semantics.
 root=$(make_sysfs gauge-first)

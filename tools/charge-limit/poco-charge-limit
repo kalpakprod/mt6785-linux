@@ -8,7 +8,8 @@
 #
 # Options: --once  (apply one decision and exit; used by the host test)
 # Environment: SYSFS, RUNDIR, CONF, INTERVAL (seconds, default 15)
-# Config file (sourced if readable): HIGH=88, LOW=40
+# Config file (sourced if readable): HIGH=88, LOW=40,
+#   ICHG=2000000, CV=4450000, AICR=2000000
 set -u
 
 SYSFS=${SYSFS:-/sys/class/power_supply}
@@ -17,6 +18,14 @@ CONF=${CONF:-/etc/poco-charge-limit.conf}
 INTERVAL=${INTERVAL:-15}
 HIGH=${HIGH:-88}
 LOW=${LOW:-40}
+# The MT6360 powers up with conservative defaults (ICHG 500 mA, CV 4.35 V),
+# which makes charging slow. Program the vendor values for this phone: 2 A
+# charge current, 4.45 V CV (the battery OCV table tops out at 4.418 V, so
+# 4.35 V would taper well before the 88 % stop) and a 2 A input limit. The
+# hardware MIVR loop protects weak USB sources from VBUS collapse.
+ICHG=${ICHG:-2000000}
+CV=${CV:-4450000}
+AICR=${AICR:-2000000}
 
 # shellcheck disable=SC1090
 [ -r "$CONF" ] && . "$CONF"
@@ -68,6 +77,20 @@ active_behaviour() {
 	printf '%s\n' "$b"
 }
 
+write_setting() {
+	file=$1
+	want=$2
+	label=$3
+	[ -r "$file" ] || return 0
+	cur=$(cat "$file" 2>/dev/null) || return 0
+	[ "$cur" = "$want" ] && return 0
+	printf '%s\n' "$want" > "$file" 2>/dev/null || {
+		log "failed to write '$want' to $file"
+		return 1
+	}
+	log "$label $cur -> $want"
+}
+
 write_behaviour() {
 	chg=$1
 	want=$2
@@ -85,6 +108,9 @@ step() {
 		log "no mt6360 charger with charge_behaviour under $SYSFS"
 		return 1
 	}
+	write_setting "$chg/constant_charge_current" "$ICHG" constant_charge_current || true
+	write_setting "$chg/constant_charge_voltage" "$CV" constant_charge_voltage || true
+	write_setting "$chg/input_current_limit" "$AICR" input_current_limit || true
 	bat=$(find_battery) || {
 		log "no Battery supply with capacity under $SYSFS"
 		return 1

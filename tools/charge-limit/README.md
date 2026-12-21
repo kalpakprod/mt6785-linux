@@ -10,6 +10,11 @@ Userspace limiter for the MT6360 charger on rosemary (`mt6360-chg.2.auto`):
   threshold and a reboot keeps the hysteresis
 * the battery percentage comes from `mt6359_fg` (the MT6359 fuel gauge with a
   live OCV rest anchor), never from the voltage-only `fuel-gauge` stand-in.
+* it also programs the MT6360 charge parameters on every pass: the chip powers
+  up at ICHG 500 mA / CV 4.35 V (slow charging), while the vendor tree for this
+  phone uses **2 A** charge current, **4.45 V** CV (the battery OCV table tops
+  out at 4.418 V) and a **2 A** input limit. Those writes are skipped when the
+  value already matches; the charger's MIVR loop protects weak USB sources.
 
 ## Install on the phone
 
@@ -25,6 +30,9 @@ Thresholds can be overridden in `/etc/poco-charge-limit.conf`:
 ```sh
 HIGH=88
 LOW=40
+ICHG=2000000    # charge current, uA
+CV=4450000      # charge voltage, uV
+AICR=2000000    # input current limit, uA
 ```
 
 ## Test
