@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""POCO M5s power key -> screen blank toggle (no shutdown).
+
+Reads the PMIC power key directly from evdev so logind's HandlePowerKey=ignore
+does not power the phone off. While bl_power == 4, idle-power.service clamps
+the CPUs to their lowest OPP automatically.
+"""
+import fcntl
+import glob
+import os
+import select
+import struct
+import subprocess
+import termios
+import sys
+import time
+
+PANEL = "/sys/class/backlight/14014000.dsi.0"
+KEY_POWER = 116
+EV_KEY = 1
+EVENT_SIZE = 24
+DEBOUNCE = 0.35
+
+
+def log(msg):
+    print(f"power-key: {msg}", flush=True)
+
+
+def find_event():
+    for ev in sorted(glob.glob("/dev/input/event*")):
+        name_path = f"/sys/class/input/{os.path.basename(ev)}/device/name"
+        try:
+            with open(name_path) as f:
+                name = f.read().strip()
+        except OSError:
+            continue
+        if "pmic-keys" in name or "power" in name.lower():
+            return ev, name
+    return None, None
+
+
+def read_bl():
+    try:
+        with open(f"{PANEL}/bl_power") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def set_bl(val):
+    try:
+        with open(f"{PANEL}/bl_power", "w") as f:
+            f.write(str(val))
+        return True
+    except OSError as e:
+        log(f"write bl_power={val} failed: {e}")
+        return False
+
+
+def apply_idle_power():
+    try:
+        subprocess.run(["/usr/local/sbin/idle-power", "--once"], timeout=10, check=False)
+    except Exception as e:
+        log(f"idle-power --once failed: {e}")
+
+
+def tty1_shell_foreground():
+    """True if an interactive bash on /dev/tty1 is the foreground process."""
+    for p in glob.glob("/proc/[0-9]*"):
+        try:
+            with open(p + "/comm") as f:
+                if f.read().strip() not in ("bash", "sh", "dash"):
+                    continue
+            if os.readlink(p + "/fd/0") != "/dev/tty1":
+                continue
+            with open(p + "/stat") as f:
+                stat = f.read()
+            rest = stat[stat.rfind(")") + 2:].split()
+            pgrp = int(rest[2])
+            tpgid = int(rest[5])
+            if pgrp == tpgid:
+                return True
+        except (OSError, ValueError, IndexError):
+            continue
+    return False
+
+
+def refresh_tty1():
+    """Redraw fastfetch + prompt on tty1 when the foreground task is a shell."""
+    tty = "/dev/tty1"
+    try:
+        with open("/proc/sys/dev/tty/legacy_tiocsti", "w") as f:
+            f.write("1\n")
+    except OSError:
+        pass
+    try:
+        fd = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+    except OSError as e:
+        log(f"open {tty} failed: {e}")
+        return
+    try:
+        if not tty1_shell_foreground():
+            log("tty1 foreground is not a shell, skip fastfetch refresh")
+            return
+        os.write(fd, b"\x1b[2J\x1b[H")
+        env = dict(os.environ)
+        env["TERM"] = "linux"
+        env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        subprocess.run(["/usr/bin/fastfetch"], stdin=fd, stdout=fd, stderr=fd,
+                       env=env, timeout=10, check=False)
+        fcntl.ioctl(fd, termios.TIOCSTI, b"\n")
+        log("fastfetch refreshed on tty1")
+    except Exception as e:
+        log(f"tty1 refresh failed: {e}")
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def toggle():
+    cur = read_bl()
+    if cur == 4:
+        if set_bl(0):
+            log("wake: bl_power=0")
+            apply_idle_power()
+            refresh_tty1()
+    else:
+        if set_bl(4):
+            log("blank: bl_power=4")
+            apply_idle_power()
+
+
+def main():
+    log("started")
+    fd = None
+    last = 0.0
+    while True:
+        if fd is None:
+            dev, name = find_event()
+            if dev is None:
+                time.sleep(1)
+                continue
+            try:
+                fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError as e:
+                log(f"open {dev} failed: {e}")
+                time.sleep(1)
+                continue
+            log(f"watching {dev} ({name})")
+        try:
+            r, _, _ = select.select([fd], [], [], 1.0)
+        except (OSError, ValueError):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            fd = None
+            continue
+        if not r:
+            continue
+        try:
+            data = os.read(fd, EVENT_SIZE * 64)
+        except OSError:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            fd = None
+            time.sleep(0.5)
+            continue
+        off = 0
+        while off + EVENT_SIZE <= len(data):
+            _sec, _usec, typ, code, val = struct.unpack_from("llHHi", data, off)
+            off += EVENT_SIZE
+            if typ == EV_KEY and code == KEY_POWER and val == 1:
+                now = time.monotonic()
+                if now - last < DEBOUNCE:
+                    continue
+                last = now
+                toggle()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

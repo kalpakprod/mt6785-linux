@@ -1,0 +1,12 @@
+[Unit]
+Description=Power button toggles screen blank (POCO M5s)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/power-key
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
