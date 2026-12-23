@@ -722,6 +722,16 @@
 
 &mt6359codec {
 	mediatek,dmic-mode = <0>;
-	mediatek,mic-type-0 = <1>;
-	mediatek,mic-type-2 = <1>;
+	/*
+	 * AIN0 and AIN2 carry the board's analog microphones. They are DCC
+	 * (direct-coupled), not ACC: the MT6359's analog capture only works
+	 * when the preamplifier DCC block runs. With ACC the codec writes
+	 * 0x2508/0x250a = 0x5341 (DCCEN=0) and leaves DCC_CLK off, and every
+	 * capture is exact zeros with the whole DAPM path powered; with DCC
+	 * the same registers settle at 0x5343 and the microphone is heard.
+	 * The vendor codec defaults to DCC when the property is absent
+	 * (vendor mt6359.c:8206-8209), which is what this board relied on.
+	 */
+	mediatek,mic-type-0 = <3>;
+	mediatek,mic-type-2 = <3>;
 };

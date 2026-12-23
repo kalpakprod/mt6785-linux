@@ -5,6 +5,7 @@
 // Copyright (c) 2020 MediaTek Inc.
 // Author: KaiChieh Chuang <kaichieh.chuang@mediatek.com>
 
+#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/kthread.h>
 #include <linux/mfd/mt6397/core.h>
@@ -2903,11 +2904,44 @@ static int mt6359_codec_init_reg(struct snd_soc_component *cmpnt)
 	return 0;
 }
 
+/* DIAGNOSTIC, NOT FOR UPSTREAM: write-only codec register poke for bring-up experiments */
+static ssize_t mt6359_codec_reg_write(struct file *file,
+				      const char __user *ubuf,
+				      size_t count, loff_t *ppos)
+{
+	struct mt6359_priv *priv = file->private_data;
+	char buf[40];
+	u32 reg, val, rd = 0;
+	int ret;
+
+	if (count >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+	if (sscanf(buf, "%x %x", &reg, &val) != 2)
+		return -EINVAL;
+
+	ret = regmap_write(priv->regmap, reg, val);
+	regmap_read(priv->regmap, reg, &rd);
+	dev_info(priv->dev, "codecreg: wrote %#x to %#x (%d), reads %#x\n",
+		 val, reg, ret, rd);
+	return count;
+}
+
+static const struct file_operations mt6359_codec_reg_fops = {
+	.open = simple_open,
+	.write = mt6359_codec_reg_write,
+	.llseek = noop_llseek,
+};
+
 static int mt6359_codec_probe(struct snd_soc_component *cmpnt)
 {
 	struct mt6359_priv *priv = snd_soc_component_get_drvdata(cmpnt);
 
 	snd_soc_component_init_regmap(cmpnt, priv->regmap);
+	debugfs_create_file("codecreg", 0600, NULL, priv,
+			    &mt6359_codec_reg_fops);
 
 	return mt6359_codec_init_reg(cmpnt);
 }

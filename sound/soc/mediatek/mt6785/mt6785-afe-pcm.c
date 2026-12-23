@@ -1988,6 +1988,40 @@ static const struct file_operations mt6785_afe_sinegen_fops = {
 	.release = single_release,
 };
 
+/* DIAGNOSTIC, NOT FOR UPSTREAM: write-only AFE register poke for bring-up experiments */
+static ssize_t mt6785_afe_reg_write(struct file *file,
+				    const char __user *ubuf,
+				    size_t count, loff_t *ppos)
+{
+	struct mtk_base_afe *afe = file->private_data;
+	char buf[40];
+	u32 reg, val, rd = 0;
+	int ret;
+
+	if (count >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+	if (sscanf(buf, "%x %x", &reg, &val) != 2)
+		return -EINVAL;
+
+	ret = pm_runtime_resume_and_get(afe->dev);
+	if (ret)
+		return ret;
+	regmap_write(afe->regmap, reg, val);
+	regmap_read(afe->regmap, reg, &rd);
+	pm_runtime_put(afe->dev);
+	dev_info(afe->dev, "afereg: wrote %#x to %#x, reads %#x\n", val, reg, rd);
+	return count;
+}
+
+static const struct file_operations mt6785_afe_reg_fops = {
+	.open = simple_open,
+	.write = mt6785_afe_reg_write,
+	.llseek = noop_llseek,
+};
+
 static int mt6785_afe_runtime_suspend(struct device *dev)
 {
 	struct mtk_base_afe *afe = dev_get_drvdata(dev);
@@ -2164,6 +2198,7 @@ static int mt6785_afe_pcm_dev_probe(struct platform_device *pdev)
 
 	/* DIAGNOSTIC, NOT FOR UPSTREAM: see mt6785_afe_sinegen_set() */
 	debugfs_create_file("sinegen", 0600, NULL, afe, &mt6785_afe_sinegen_fops);
+	debugfs_create_file("afereg", 0600, NULL, afe, &mt6785_afe_reg_fops);
 
 	afe->platform_priv = devm_kzalloc(dev, sizeof(*afe_priv),
 					  GFP_KERNEL);
