@@ -2968,13 +2968,22 @@ static int mt6359_sgen_ul_put(struct snd_kcontrol *kcontrol,
 		/* sdm fifo enable */
 		regmap_write(priv->regmap, MT6359_AFUNC_AUD_CON2, 0x000b);
 
+		/*
+		 * Both the DL sgen widgets ("SGEN DL Enable" bit 7 and
+		 * "SGEN MUTE" bit 6, active low) normally set these bits.
+		 * This diagnostic switch drives the generator directly, so
+		 * unmute (bit 6 = 0) and enable the SDM DAC (bit 7 = 1) here.
+		 * Leaving them alone kept the generator muted and disabled.
+		 */
 		regmap_update_bits(priv->regmap, MT6359_AFE_SGEN_CFG0,
-				   0xff3f, 0x0000);
+				   0x00c0, 0x0080);
 		regmap_update_bits(priv->regmap, MT6359_AFE_SGEN_CFG1,
 				   0xffff, 0x0001);
 	} else {
 		regmap_write(priv->regmap, MT6359_AFUNC_AUD_CON2, 0x0000);
 		regmap_write(priv->regmap, MT6359_AFUNC_AUD_CON0, 0xcba0);
+		regmap_update_bits(priv->regmap, MT6359_AFE_SGEN_CFG0,
+				   0x00c0, 0x0040);
 		regmap_update_bits(priv->regmap, MT6359_AFE_SGEN_CFG1,
 				   0xffff, 0x0000);
 	}
