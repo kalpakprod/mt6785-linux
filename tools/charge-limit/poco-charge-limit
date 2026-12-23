@@ -9,7 +9,7 @@
 # Options: --once  (apply one decision and exit; used by the host test)
 # Environment: SYSFS, RUNDIR, CONF, INTERVAL (seconds, default 15)
 # Config file (sourced if readable): HIGH=88, LOW=40,
-#   ICHG=2000000, CV=4450000, AICR=2000000
+#   ICHG=2000000, CV=4300000, AICR=2000000
 set -u
 
 SYSFS=${SYSFS:-/sys/class/power_supply}
@@ -24,7 +24,7 @@ LOW=${LOW:-40}
 # 4.35 V would taper well before the 88 % stop) and a 2 A input limit. The
 # hardware MIVR loop protects weak USB sources from VBUS collapse.
 ICHG=${ICHG:-2000000}
-CV=${CV:-4450000}
+CV=${CV:-4300000}
 AICR=${AICR:-2000000}
 
 # shellcheck disable=SC1090

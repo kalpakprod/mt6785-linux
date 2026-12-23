@@ -99,8 +99,8 @@ root=$(make_sysfs gauge-first)
 run_once "$root" "$work/run-chg" "$none" 60
 check "ICHG programmed to 2 A" \
 	"$(cat "$root/mt6360-charger/constant_charge_current")" "2000000"
-check "CV programmed to 4.45 V" \
-	"$(cat "$root/mt6360-charger/constant_charge_voltage")" "4450000"
+check "CV programmed to 4.30 V" \
+	"$(cat "$root/mt6360-charger/constant_charge_voltage")" "4300000"
 check "AICR programmed to 2 A" \
 	"$(cat "$root/mt6360-charger/input_current_limit")" "2000000"
 check "charge behaviour still auto at 60 %" \
