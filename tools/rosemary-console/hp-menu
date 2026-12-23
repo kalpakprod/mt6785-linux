@@ -4,24 +4,34 @@
 Replaces the whiptail menu with a live dashboard:
   - WiFi status ([ON]/[OFF], SSID, signal, IP, route), toggle, scan/connect
   - Mobile data status ([ON]/[OFF], operator, signal, IP, route), toggle
-  - Monitor (watch fastfetch / hp-status)
+  - Monitor (live fastfetch / hp-status, keluar q/Esc/Ctrl+C)
   - Battery & charger live view
+  - Sistem & Diagnostik (info sistem, dmesg, journalctl, ping, jaringan;
+    text viewer dengan scroll PgUp/PgDn/Up/Down/Home/End)
+  - Matikan layar (bl_power=4 + idle-power, tombol power untuk bangun)
+  - Mode pesawat (radio WiFi + seluler off/on sekaligus)
   - Reboot / shutdown / exit to terminal
 """
 import curses
 import fcntl
+import glob
 import os
 import re
+import select
 import subprocess
 import sys
 import termios
 import time
+import tty
 
 WIFI_IF = "wlan0"
 WWAN_IF = "wwan1at0"
 WWAN_NET = "wwan0"
 FG_PATH = "/sys/class/power_supply/mt6359_fg"
 CHG_PATH = "/sys/class/power_supply/mt6360-chg.2.auto"
+PANEL_PATH = "/sys/class/backlight/14014000.dsi.0"
+MAIN_COUNT = 10
+MAIN_TIMEOUT = 1500
 
 # color pairs
 PAIR_GREEN = 1
@@ -31,9 +41,6 @@ PAIR_YELLOW = 4
 PAIR_SELECT = 5   # black on cyan
 PAIR_TITLE = 6    # white on blue
 PAIR_MAGENTA = 7
-MAIN_TIMEOUT = 1500
-
-
 # --------------------------------------------------------------------------
 # low level helpers
 # --------------------------------------------------------------------------
@@ -63,6 +70,11 @@ def first_line(text):
         if line:
             return line
     return ""
+
+
+def is_connected_state(state):
+    s = (state or "").strip().lower()
+    return s == "connected" or s.startswith("connected ")
 
 
 # --------------------------------------------------------------------------
@@ -300,6 +312,12 @@ class UI:
         if title:
             self.put(y, x + 2, f" {title} ", attr)
 
+    def clear_rect(self, y, x, h, w, attr=0):
+        if h <= 0 or w <= 0:
+            return
+        for r in range(y, y + h):
+            self.put(r, x, " " * w, attr)
+
     def header(self, st, title="POCO M5s (rosemary) - Shell Control Center"):
         self.resize()
         p = st["power"]
@@ -337,9 +355,9 @@ class UI:
         lines = []
         lines.append(("WIFI", self.cp(PAIR_MAGENTA, True)))
         if wi["radio"] == "enabled":
-            lines.append((f"  Radio     : [ON]", self.cp(PAIR_GREEN, True)))
+            lines.append(("  Radio     : [ON]", self.cp(PAIR_GREEN, True)))
         else:
-            lines.append((f"  Radio     : [OFF]", self.cp(PAIR_RED, True)))
+            lines.append(("  Radio     : [OFF]", self.cp(PAIR_RED, True)))
         if wi["state"] == "connected":
             lines.append((f"  Connected : {wi['ssid']} ({wi['signal'] or '?'}%)", self.cp(PAIR_GREEN)))
             lines.append((f"  IP        : {wi['ip'] or '-'}", 0))
@@ -357,7 +375,7 @@ class UI:
             lines.append(("  Radio     : [ON]", self.cp(PAIR_GREEN, True)))
         else:
             lines.append(("  Radio     : [OFF]", self.cp(PAIR_RED, True)))
-        if ww["state"].find("connected") >= 0:
+        if is_connected_state(ww["state"]):
             lines.append((f"  Connected : {ww['conn'] or '-'}", self.cp(PAIR_GREEN)))
             lines.append((f"  IP        : {ww['ip'] or '-'}", 0))
         else:
@@ -437,7 +455,7 @@ class UI:
             badge = ("[ON]", self.cp(PAIR_GREEN, True))
         else:
             badge = ("[OFF]", self.cp(PAIR_RED, True))
-        if "connected" in ww["state"]:
+        if is_connected_state(ww["state"]):
             ddetail = f"Tersambung ke {ww['conn'] or '-'}  IP {ww['ip'] or '-'}  Op {ww['operator'] or '-'}"
             dd_attr = self.cp(PAIR_CYAN)
         elif ww["radio"] == "disabled":
@@ -447,18 +465,35 @@ class UI:
             ddetail = f"Radio ON, belum tersambung ({ww['state'] or '?'})"
             dd_attr = self.cp(PAIR_YELLOW)
         items.append(("2", "Data Seluler", badge, ddetail, dd_attr,
-                      "Hidupkan / matikan radio WWAN, info operator & IP"))
+                      "Radio WWAN ON/OFF; putuskan data seluler (radio tetap ON)"))
         items.append(("3", "Monitor", ("[LIVE]", self.cp(PAIR_CYAN, True)),
-                      "watch fastfetch / watch hp-status (suhu + baterai)",
+                      "Live fastfetch / hp-status (q/Esc/Ctrl+C untuk keluar)",
                       self.cp(PAIR_CYAN), ""))
         items.append(("4", "Baterai & Charger", ("", 0),
                       f"{p['cap']}% {p['status']}  {self.battery_brief(p)}",
                       self.cp(PAIR_CYAN), "Detail fuel gauge, charger, suhu"))
-        items.append(("5", "Reboot", ("", 0),
+        items.append(("5", "Sistem & Diagnostik", ("[INFO]", self.cp(PAIR_CYAN, True)),
+                      "Info sistem, dmesg, journal, ping, jaringan (scroll PgUp/PgDn)",
+                      self.cp(PAIR_CYAN), ""))
+        items.append(("6", "Matikan Layar", ("[IDLE]", self.cp(PAIR_CYAN, True)),
+                      "Blank layar + clamp CPU; tekan tombol power untuk bangun",
+                      self.cp(PAIR_CYAN), ""))
+        both_off = (wi["radio"] != "enabled" and ww["radio"] != "enabled")
+        if both_off:
+            ap_badge = ("[ON]", self.cp(PAIR_RED, True))
+            ap_detail = "WiFi & data seluler dimatikan (radio OFF)"
+            ap_attr = self.cp(PAIR_YELLOW)
+        else:
+            ap_badge = ("[OFF]", self.cp(PAIR_GREEN, True))
+            ap_detail = "WiFi & data seluler aktif (tekan untuk matikan semua radio)"
+            ap_attr = self.cp(PAIR_CYAN)
+        items.append(("7", "Mode Pesawat", ap_badge, ap_detail, ap_attr,
+                      "Matikan / hidupkan radio WiFi + data seluler sekaligus"))
+        items.append(("8", "Reboot", ("", 0),
                       "Reboot HP sekarang", self.cp(PAIR_CYAN), ""))
-        items.append(("6", "Shutdown", ("", 0),
+        items.append(("9", "Shutdown", ("", 0),
                       "Matikan HP dengan aman", self.cp(PAIR_CYAN), ""))
-        items.append(("7", "Keluar ke terminal", ("", 0),
+        items.append(("0", "Keluar ke terminal", ("", 0),
                       "Kembali ke prompt shell (fastfetch + root prompt)", self.cp(PAIR_CYAN), ""))
 
         y = top + 2
@@ -484,13 +519,13 @@ class UI:
             if y < max_y:
                 self.put(y, left_x + 5, detail[:line_w - 3], dattr if not selected else self.cp(PAIR_CYAN))
                 y += 1
-            if idx in (1, 3, 5):
+            if idx in (1, 4, 6):
                 if y < max_y:
                     self.put(y, left_x + 1, "-" * (left_w - 2), self.cp(PAIR_CYAN))
                 y += 1
         if right_x is not None:
             self.right_panel(st, right_x, top, panel_h, right_w)
-        self.footer(" Panah atas/bawah: pilih  |  Enter/1-7: buka  |  r: refresh  |  q: keluar")
+        self.footer(" Panah/PgUp/PgDn: pilih  |  Enter/1-9/0: buka  |  r: refresh  |  q: keluar")
         self.std.refresh()
 
 
@@ -521,6 +556,7 @@ def message_dialog(ui, title, lines, pair=PAIR_CYAN):
     h = min(ui.h - 2, len(wrapped) + 6)
     y, x, h, w = centered_xy(ui, maxw + 6, h)
     ui.box(y, x, h, w, title, pair=pair)
+    ui.clear_rect(y + 1, x + 1, h - 2, w - 2)
     for i, line in enumerate(wrapped[:h - 4]):
         ui.put(y + 2 + i, x + 3, line[:w - 6], 0)
     ui.put(y + h - 2, x + 3, "Tekan tombol apa saja untuk lanjut", ui.cp(PAIR_YELLOW))
@@ -531,11 +567,28 @@ def message_dialog(ui, title, lines, pair=PAIR_CYAN):
 
 
 def confirm_dialog(ui, title, question, danger=False):
-    y, x, h, w = centered_xy(ui, 62, 8)
+    ui.resize()
+    w = min(78, ui.w - 4)
+    maxw = max(20, w - 6)
+    wrapped = []
+    for raw in str(question).splitlines() or [""]:
+        line = raw
+        while len(line) > maxw:
+            wrapped.append(line[:maxw])
+            line = line[maxw:]
+        wrapped.append(line)
+    h = min(ui.h - 2, len(wrapped) + 6)
+    y, x, h, w = centered_xy(ui, w, h)
     pair = PAIR_RED if danger else PAIR_YELLOW
     ui.box(y, x, h, w, title, pair=pair)
-    ui.put(y + 2, x + 3, question[:w - 6], 0)
-    ui.put(y + 4, x + 3, " [Y] Ya        [N] Tidak", ui.cp(PAIR_YELLOW, True))
+    ui.clear_rect(y + 1, x + 1, h - 2, w - 2)
+    shown = wrapped[:max(1, h - 5)]
+    for i, line in enumerate(shown):
+        ui.put(y + 2 + i, x + 3, line[:w - 6], 0)
+    opt_y = y + 2 + len(shown) + 1
+    if opt_y >= y + h - 1:
+        opt_y = y + h - 2
+    ui.put(opt_y, x + 3, " [Y] Ya        [N] Tidak", ui.cp(PAIR_YELLOW, True))
     ui.std.refresh()
     while True:
         ch = ui.std.getch()
@@ -548,6 +601,7 @@ def confirm_dialog(ui, title, question, danger=False):
 def password_dialog(ui, ssid, security="", allow_empty=False):
     y, x, h, w = centered_xy(ui, 74, 10)
     ui.box(y, x, h, w, "Password WiFi", pair=PAIR_CYAN)
+    ui.clear_rect(y + 1, x + 1, h - 2, w - 2)
     ui.put(y + 2, x + 3, f"SSID     : {ssid}"[:w - 6], ui.cp(PAIR_GREEN, True))
     ui.put(y + 3, x + 3, f"Security : {security or 'open'}"[:w - 6], 0)
     ui.put(y + 5, x + 3, "Password : ", ui.cp(PAIR_YELLOW, True))
@@ -584,6 +638,7 @@ def password_dialog(ui, ssid, security="", allow_empty=False):
 def input_dialog(ui, title, prompt, initial=""):
     y, x, h, w = centered_xy(ui, 74, 9)
     ui.box(y, x, h, w, title, pair=PAIR_CYAN)
+    ui.clear_rect(y + 1, x + 1, h - 2, w - 2)
     ui.put(y + 2, x + 3, prompt[:w - 6], 0)
     ui.put(y + 4, x + 3, "> ", ui.cp(PAIR_YELLOW, True))
     buf = initial
@@ -621,6 +676,254 @@ def busy_screen(ui, text):
     x = max(0, (ui.w - len(msg)) // 2)
     ui.put(y, x, msg, ui.cp(PAIR_YELLOW, True))
     ui.std.refresh()
+
+
+# --------------------------------------------------------------------------
+# generic scrollable text viewer
+# --------------------------------------------------------------------------
+def strip_ansi(text):
+    return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", str(text)).replace("\r", "")
+
+
+def wrap_text_lines(raw_lines, width):
+    if width < 10:
+        width = 10
+    out = []
+    for raw in raw_lines:
+        text = strip_ansi(raw).replace("\t", "    ").rstrip("\n")
+        if not text:
+            out.append("")
+            continue
+        while len(text) > width:
+            out.append(text[:width])
+            text = text[width:]
+        out.append(text)
+    return out
+
+
+def capture_cmd_lines(cmd, timeout=10):
+    rc, out = run(cmd, timeout=timeout)
+    if not out:
+        return ["(tidak ada output)"]
+    return out.splitlines()
+
+
+def text_viewer(ui, title, raw_lines, st=None, reload_fn=None, pair=PAIR_CYAN):
+    offset = 0
+    lines = list(raw_lines) if raw_lines else ["(kosong)"]
+    while True:
+        ui.resize()
+        ui.std.erase()
+        if st is not None:
+            ui.header(st, title)
+            top = 4
+        else:
+            top = 2
+            ui.fill(0, ui.cp(PAIR_TITLE, True), " " + title)
+            ui.put(1, 0, "=" * ui.w, ui.cp(PAIR_CYAN))
+        px = 2
+        panel_w = max(10, ui.w - 4)
+        panel_h = max(5, ui.h - top - 2)
+        ui.box(top, px, panel_h, panel_w, "", pair=pair)
+        width = max(10, panel_w - 4)
+        wrapped = wrap_text_lines(lines, width)
+        content_h = max(1, panel_h - 2)
+        max_off = max(0, len(wrapped) - content_h)
+        if offset > max_off:
+            offset = max_off
+        if offset < 0:
+            offset = 0
+        for i in range(content_h):
+            idx = offset + i
+            if idx >= len(wrapped):
+                break
+            ui.put(top + 1 + i, px + 2, wrapped[idx][:width], 0)
+        first = offset + 1 if wrapped else 0
+        last = min(len(wrapped), offset + content_h)
+        ui.footer(f" Baris {first}-{last}/{len(wrapped)}  |  PgUp/PgDn/Up/Down/Home/End: scroll  |  r: reload  |  q/Esc: kembali")
+        ui.std.refresh()
+        ch = ui.std.getch()
+        page = max(1, content_h - 1)
+        if ch in (curses.KEY_PPAGE, ord("b"), ord("B")):
+            offset = max(0, offset - page)
+        elif ch in (curses.KEY_NPAGE, ord(" ")):
+            offset = min(max_off, offset + page)
+        elif ch in (curses.KEY_UP, ord("k")):
+            offset = max(0, offset - 1)
+        elif ch in (curses.KEY_DOWN, ord("j")):
+            offset = min(max_off, offset + 1)
+        elif ch in (curses.KEY_HOME, ord("g")):
+            offset = 0
+        elif ch in (curses.KEY_END, ord("G")):
+            offset = max_off
+        elif ch in (ord("r"), ord("R")):
+            if reload_fn is not None:
+                lines = reload_fn() or ["(kosong)"]
+                offset = 0
+        elif ch in (27, ord("q"), ord("Q")):
+            return
+
+
+def info_system_lines():
+    st = gather_status()
+    lines = []
+    lines.append(f"Kernel    : {read_file('/proc/sys/kernel/osrelease', '?')}")
+    try:
+        up = int(float(st.get("uptime", "0")))
+        upstr = f"{up // 3600}j {(up % 3600) // 60}m {up % 60}s"
+    except ValueError:
+        upstr = "?"
+    lines.append(f"Uptime    : {upstr}")
+    mem = {}
+    for line in read_file("/proc/meminfo", "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            mem[parts[0].rstrip(":")] = int(parts[1]) if parts[1].isdigit() else 0
+    lines.append(f"Memori    : total {mem.get('MemTotal', 0) // 1024} MB | tersedia {mem.get('MemAvailable', 0) // 1024} MB")
+    lines.append("")
+    lines.append("== CPU / frekuensi ==")
+    for pol in sorted(glob.glob("/sys/devices/system/cpu/cpufreq/policy*")):
+        name = os.path.basename(pol)
+        cur = read_file(pol + "/scaling_cur_freq", "0")
+        mx = read_file(pol + "/scaling_max_freq", "0")
+        gov = read_file(pol + "/scaling_governor", "?")
+        cur_s = str(int(cur) // 1000) if cur.isdigit() else cur
+        mx_s = str(int(mx) // 1000) if mx.isdigit() else mx
+        lines.append(f"  {name}: {cur_s} MHz (max {mx_s} MHz, governor {gov})")
+    lines.append("")
+    lines.append("== Thermal ==")
+    for z in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
+        typ = read_file(z + "/type", "?")
+        t = read_file(z + "/temp", "0")
+        t_s = f"{int(t) / 1000:.1f} C" if t.lstrip("-").isdigit() else t
+        lines.append(f"  {typ:<22} {t_s}")
+    lines.append("")
+    lines.append("== Disk / ==")
+    rc, out = run(["df", "-h", "/"], timeout=4)
+    if out:
+        lines.extend("  " + l for l in out.splitlines())
+    lines.append("")
+    lines.append("== Baterai / Charger ==")
+    p = st["power"]
+    lines.append(f"  Baterai : {p['cap']}% {p['status']} | {p['volt']} uV | {p['cur_now']} uA | suhu {p['temp']} (0.1 C)")
+    lines.append(f"  Charger : online={p['online']} status={p['chg_status']} behaviour={p['behaviour']}")
+    lines.append("")
+    lines.append("== Jaringan ==")
+    wi = st["wifi"]
+    ww = st["wwan"]
+    lines.append(f"  WiFi    : radio={wi['radio']} state={wi['state']} ssid={wi['ssid'] or '-'} ip={wi['ip'] or '-'} ({wi['signal'] or '?'}%)")
+    lines.append(f"  Seluler : radio={ww['radio']} state={ww['state']} conn={ww['conn'] or '-'} ip={ww['ip'] or '-'} op={ww['operator'] or '-'}")
+    lines.append(f"  Tailscale: {st.get('ts_ip') or 'belum tersambung'}")
+    for r in st.get("routes", []):
+        lines.append(f"  Route   : {r['line']}")
+    return lines
+
+
+def network_info_lines():
+    lines = []
+
+    def add(cmd, title):
+        lines.append(f"== {title} ==")
+        rc, out = run(cmd, timeout=6)
+        if out:
+            lines.extend(out.splitlines())
+        else:
+            lines.append("(kosong)")
+        lines.append("")
+
+    add(["ip", "-4", "addr", "show", "scope", "global"], "IP address")
+    add(["ip", "route", "show"], "Routing table")
+    add(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"], "NetworkManager devices")
+    add(["nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "con", "show", "--active"], "Koneksi aktif")
+    add(["tailscale", "status"], "Tailscale")
+    add(["nmcli", "radio", "all"], "Radio")
+    lines.append("== resolv.conf ==")
+    for l in read_file("/etc/resolv.conf", "").splitlines():
+        s = l.strip()
+        if s and not s.startswith("#"):
+            lines.append("  " + s)
+    return lines
+
+
+def ping_test_lines():
+    lines = []
+    for host in ("1.1.1.1", "debian.org"):
+        lines.append(f"== ping {host} ==")
+        rc, out = run(["ping", "-c", "4", "-W", "2", host], timeout=15)
+        if out:
+            lines.extend(out.splitlines())
+        else:
+            lines.append("(tidak ada output)")
+        lines.append("")
+    return lines
+
+
+def diagnostics_screen(ui, st):
+    sel = 0
+    actions = [
+        ("1", "Info Sistem (CPU, memori, disk, thermal, baterai, jaringan)"),
+        ("2", "Log kernel dmesg (scroll PgUp/PgDn)"),
+        ("3", "Log journalctl boot ini (scroll PgUp/PgDn)"),
+        ("4", "Tes koneksi (ping 1.1.1.1 + debian.org)"),
+        ("5", "Info jaringan (IP, route, DNS, nmcli, Tailscale)"),
+        ("6", "Kembali ke Menu Utama"),
+    ]
+    while True:
+        st = gather_status()
+        ui.resize()
+        ui.std.erase()
+        ui.header(st, "Sistem & Diagnostik")
+        top = 4
+        pw = min(130, ui.w - 4)
+        px = (ui.w - pw) // 2
+        ui.box(top, px, 12, pw, "SISTEM & DIAGNOSTIK", pair=PAIR_CYAN)
+        for i, (num, text) in enumerate(actions):
+            selected = (i == sel)
+            line = f" {'>' if selected else ' '} [{num}] {text}"
+            if selected:
+                ui.put(top + 2 + i, px + 2, line[:pw - 4].ljust(pw - 4), ui.cp(PAIR_SELECT, True))
+            else:
+                ui.put(top + 2 + i, px + 2, line[:pw - 4], 0)
+        ui.footer(" Atas/bawah/PgUp/PgDn: pilih  |  Enter/angka: jalankan  |  Esc: kembali")
+        ui.std.refresh()
+        ch = ui.std.getch()
+        if ch in (curses.KEY_UP, ord("k")):
+            sel = (sel - 1) % len(actions)
+        elif ch in (curses.KEY_DOWN, ord("j")):
+            sel = (sel + 1) % len(actions)
+        elif ch == curses.KEY_PPAGE:
+            sel = max(0, sel - 3)
+        elif ch == curses.KEY_NPAGE:
+            sel = min(len(actions) - 1, sel + 3)
+        elif ch in (27, ord("q")):
+            return
+        elif ch in tuple(ord(str(i)) for i in range(1, 7)):
+            sel = int(chr(ch)) - 1
+            ch = 13
+        if ch in (13, 10, curses.KEY_ENTER):
+            if sel == 0:
+                busy_screen(ui, "Mengambil info sistem...")
+                text_viewer(ui, "Info Sistem", info_system_lines(), st=st,
+                            reload_fn=info_system_lines)
+            elif sel == 1:
+                busy_screen(ui, "Mengambil log dmesg...")
+                text_viewer(ui, "Log dmesg", capture_cmd_lines(["dmesg"], 8), st=st,
+                            reload_fn=lambda: capture_cmd_lines(["dmesg"], 8))
+            elif sel == 2:
+                busy_screen(ui, "Mengambil journalctl...")
+                cmd = ["journalctl", "-b", "--no-pager", "-n", "400"]
+                text_viewer(ui, "Log journalctl (boot ini)", capture_cmd_lines(cmd, 15),
+                            st=st, reload_fn=lambda: capture_cmd_lines(cmd, 15))
+            elif sel == 3:
+                busy_screen(ui, "Tes koneksi (ping)...")
+                text_viewer(ui, "Tes Koneksi", ping_test_lines(), st=st,
+                            reload_fn=ping_test_lines)
+            elif sel == 4:
+                text_viewer(ui, "Info Jaringan", network_info_lines(), st=st,
+                            reload_fn=network_info_lines)
+            elif sel == 5:
+                return
+            st = gather_status()
 
 
 # --------------------------------------------------------------------------
@@ -664,11 +967,11 @@ def wifi_scan_screen(ui, st):
         ui.box(top, px, ph, pw, "PILIH JARINGAN WIFI", pair=PAIR_CYAN)
         y = top + 2
         max_y = top + ph - 3
+        vis = max(1, max_y - y)
         if not nets:
             ui.put(y, px + 3, "Tidak ada jaringan terdeteksi.", ui.cp(PAIR_YELLOW))
             ui.put(y + 1, px + 3, "Tekan m untuk ketik SSID manual, Esc kembali.", 0)
         else:
-            vis = max(1, max_y - y)
             if sel >= len(nets):
                 sel = len(nets) - 1
             offset = max(0, sel - vis + 1)
@@ -686,13 +989,21 @@ def wifi_scan_screen(ui, st):
                     ui.put(y + i, px + 2, line[:pw - 4], attr)
             if len(nets) > vis:
                 ui.put(max_y + 1, px + 3, f"{offset + 1}-{offset + len(display)}/{len(nets)}", ui.cp(PAIR_CYAN))
-        ui.footer(" Atas/bawah: pilih  |  Enter: sambung  |  m: SSID manual  |  r: scan ulang  |  Esc: kembali")
+        ui.footer(" Atas/bawah/PgUp/PgDn: pilih  |  Enter: sambung  |  m: SSID manual  |  r: scan ulang  |  Esc: kembali")
         ui.std.refresh()
         ch = ui.std.getch()
         if ch in (curses.KEY_UP, ord("k")):
             sel = max(0, sel - 1)
         elif ch in (curses.KEY_DOWN, ord("j")):
             sel = min(max(0, len(nets) - 1), sel + 1)
+        elif ch == curses.KEY_PPAGE:
+            sel = max(0, sel - vis)
+        elif ch == curses.KEY_NPAGE:
+            sel = min(max(0, len(nets) - 1), sel + vis)
+        elif ch == curses.KEY_HOME:
+            sel = 0
+        elif ch == curses.KEY_END:
+            sel = max(0, len(nets) - 1)
         elif ch in (27, ord("q")):
             return
         elif ch in (ord("r"), ord("R")):
@@ -776,7 +1087,7 @@ def wifi_screen(ui, st):
         px = (ui.w - panel_w) // 2
         ui.box(top, px, 12, panel_w, "STATUS WIFI SEKARANG", pair=PAIR_CYAN)
         for i, line in enumerate(wifi_detail_lines(st)):
-            attr = ui.cp(PAIR_GREEN) if ("YA" in line or "connected" in line) else 0
+            attr = ui.cp(PAIR_GREEN) if ("YA" in line or line.startswith("State      : connected")) else 0
             ui.put(top + 2 + i, px + 3, line[:panel_w - 6], attr)
         my = top + 14
         mw = panel_w
@@ -796,13 +1107,17 @@ def wifi_screen(ui, st):
                 ui.put(my + 2 + i, px + 2, line[:mw - 4].ljust(mw - 4), ui.cp(PAIR_SELECT, True))
             else:
                 ui.put(my + 2 + i, px + 2, line[:mw - 4], ui.cp(PAIR_YELLOW, True) if i == 0 else 0)
-        ui.footer(" Atas/bawah: pilih  |  Enter/angka: jalankan  |  r: refresh  |  Esc: kembali")
+        ui.footer(" Atas/bawah/PgUp/PgDn: pilih  |  Enter/angka: jalankan  |  r: refresh  |  Esc: kembali")
         ui.std.refresh()
         ch = ui.std.getch()
         if ch in (curses.KEY_UP, ord("k")):
             sel = (sel - 1) % len(actions)
         elif ch in (curses.KEY_DOWN, ord("j")):
             sel = (sel + 1) % len(actions)
+        elif ch == curses.KEY_PPAGE:
+            sel = max(0, sel - 2)
+        elif ch == curses.KEY_NPAGE:
+            sel = min(len(actions) - 1, sel + 2)
         elif ch in (27, ord("q")):
             return
         elif ch in (ord("r"), ord("R")):
@@ -879,12 +1194,20 @@ def wwan_screen(ui, st):
         my = top + 15
         ui.box(my, px, 8, pw, "AKSI DATA SELULER", pair=PAIR_CYAN)
         radio_on = ww["radio"] == "enabled"
-        connected = "connected" in ww["state"]
+        connected = is_connected_state(ww["state"])
+        if radio_on:
+            act1 = "Matikan radio seluler (modem OFF total)  [sekarang: ON]"
+        else:
+            act1 = "Hidupkan radio seluler (modem ON)  [sekarang: OFF]"
+        if connected:
+            act2 = "Matikan data seluler (putuskan data, radio tetap ON)"
+        elif radio_on:
+            act2 = "Hidupkan data seluler (radio tetap ON, sambungkan)"
+        else:
+            act2 = "Data seluler nonaktif (radio OFF; nyalakan radio dulu)"
         actions = [
-            ("1", f"Matikan/Hidupkan radio seluler (sekarang: {'ON' if radio_on else 'OFF'}) -> " +
-                  ("MATIKAN data seluler" if radio_on else "HIDUPKAN data seluler")),
-            ("2", "Putuskan koneksi seluler (radio tetap ON)" if connected else
-                  "Sambungkan kembali koneksi seluler" if radio_on else "Koneksi seluler tidak aktif (radio OFF)"),
+            ("1", act1),
+            ("2", act2),
             ("3", "Kembali ke Menu Utama"),
         ]
         for i, (num, text) in enumerate(actions):
@@ -894,13 +1217,17 @@ def wwan_screen(ui, st):
                 ui.put(my + 2 + i, px + 2, line[:pw - 4].ljust(pw - 4), ui.cp(PAIR_SELECT, True))
             else:
                 ui.put(my + 2 + i, px + 2, line[:pw - 4], ui.cp(PAIR_YELLOW, True) if i == 0 else 0)
-        ui.footer(" Atas/bawah: pilih  |  Enter/angka: jalankan  |  r: refresh  |  Esc: kembali")
+        ui.footer(" Atas/bawah/PgUp/PgDn: pilih  |  Enter/angka: jalankan  |  r: refresh  |  Esc: kembali")
         ui.std.refresh()
         ch = ui.std.getch()
         if ch in (curses.KEY_UP, ord("k")):
             sel = (sel - 1) % len(actions)
         elif ch in (curses.KEY_DOWN, ord("j")):
             sel = (sel + 1) % len(actions)
+        elif ch == curses.KEY_PPAGE:
+            sel = max(0, sel - 2)
+        elif ch == curses.KEY_NPAGE:
+            sel = min(len(actions) - 1, sel + 2)
         elif ch in (27, ord("q")):
             return
         elif ch in (ord("r"), ord("R")):
@@ -911,22 +1238,22 @@ def wwan_screen(ui, st):
         if ch in (13, 10, curses.KEY_ENTER):
             if sel == 0:
                 if radio_on:
-                    if confirm_dialog(ui, "Matikan Data Seluler",
-                                      "Matikan radio data seluler? Koneksi 4G akan terputus.",
+                    if confirm_dialog(ui, "Matikan Radio Seluler",
+                                      "Matikan radio seluler? Modem OFF total; sinyal dan data hilang.",
                                       danger=True):
-                        busy_screen(ui, "Mematikan data seluler...")
+                        busy_screen(ui, "Mematikan radio seluler...")
                         rc, out = run(["nmcli", "radio", "wwan", "off"], timeout=10)
                         time.sleep(2)
-                        message_dialog(ui, "Data Seluler", ["Radio seluler dimatikan."] +
+                        message_dialog(ui, "Data Seluler", ["Radio seluler dimatikan (OFF)."] +
                                        ([out] if out else []), pair=PAIR_RED)
                 else:
-                    busy_screen(ui, "Menghidupkan data seluler...")
+                    busy_screen(ui, "Menghidupkan radio seluler...")
                     rc, out = run(["nmcli", "radio", "wwan", "on"], timeout=10)
                     time.sleep(3)
                     st2 = gather_status()
                     ww2 = st2["wwan"]
                     message_dialog(ui, "Data Seluler", [
-                        "Radio seluler dihidupkan.",
+                        "Radio seluler dihidupkan (ON).",
                         f"State   : {ww2['state'] or '-'}",
                         f"Koneksi : {ww2['conn'] or '-'}",
                         f"Operator: {ww2['operator'] or '-'}",
@@ -934,18 +1261,22 @@ def wwan_screen(ui, st):
                     ] + ([out] if out else []), pair=PAIR_GREEN)
             elif sel == 1:
                 if connected:
-                    if confirm_dialog(ui, "Putuskan Data Seluler", "Putuskan koneksi data seluler (radio tetap ON)?"):
-                        busy_screen(ui, "Memutuskan koneksi seluler...")
+                    if confirm_dialog(ui, "Matikan Data Seluler",
+                                      "Putuskan data seluler? Radio tetap ON (operator tetap terdaftar, hanya data yang mati)."):
+                        busy_screen(ui, "Mematikan data seluler...")
                         rc, out = run(["nmcli", "device", "disconnect", WWAN_IF], timeout=10)
                         time.sleep(1)
-                        message_dialog(ui, "Data Seluler", ["Perintah disconnect dijalankan."] +
-                                       ([out] if out else []), pair=PAIR_YELLOW)
+                        message_dialog(ui, "Data Seluler", [
+                            "Data seluler diputus (radio tetap ON).",
+                            "Gunakan opsi 1 kalau mau mematikan radio/modem total.",
+                        ] + ([out] if out else []), pair=PAIR_YELLOW)
                 elif radio_on:
-                    busy_screen(ui, "Menyambungkan kembali data seluler...")
+                    busy_screen(ui, "Menghidupkan data seluler...")
                     rc, out = run(["nmcli", "device", "connect", WWAN_IF], timeout=15)
                     time.sleep(2)
-                    message_dialog(ui, "Data Seluler", ["Perintah connect dijalankan."] +
-                                   ([out] if out else []), pair=PAIR_GREEN)
+                    message_dialog(ui, "Data Seluler", [
+                        "Perintah connect dijalankan (radio tetap ON).",
+                    ] + ([out] if out else []), pair=PAIR_GREEN)
                 else:
                     message_dialog(ui, "Data Seluler", "Radio seluler OFF. Hidupkan dulu radio seluler.", pair=PAIR_YELLOW)
             elif sel == 2:
@@ -974,6 +1305,75 @@ def suspend_curses_run(ui, cmd):
             pass
 
 
+def live_monitor(ui, title, cmd, interval=2.0):
+    """Run cmd repeatedly on the real terminal until q/Esc/Ctrl+C."""
+    try:
+        curses.def_prog_mode()
+        curses.endwin()
+    except curses.error:
+        pass
+    fd = sys.stdin.fileno()
+    old_attr = None
+    try:
+        old_attr = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
+    except (termios.error, OSError):
+        old_attr = None
+    out = sys.stdout
+    try:
+        while True:
+            try:
+                out.write("\x1b[2J\x1b[H")
+                out.write(f"== {title} (refresh tiap {int(interval)} detik) ==\n")
+                out.write("   Tekan q / Esc / Ctrl+C untuk kembali ke menu\n\n")
+                out.flush()
+            except OSError:
+                break
+            try:
+                subprocess.run(cmd, timeout=10, check=False)
+            except subprocess.TimeoutExpired:
+                pass
+            except KeyboardInterrupt:
+                break
+            try:
+                out.write("\n[ q / Esc / Ctrl+C: kembali ]\n")
+                out.flush()
+            except OSError:
+                break
+            deadline = time.time() + interval
+            leave = False
+            while time.time() < deadline:
+                try:
+                    r, _, _ = select.select([fd], [], [],
+                                            min(0.1, max(0.0, deadline - time.time())))
+                except (OSError, ValueError):
+                    break
+                if r:
+                    try:
+                        ch = os.read(fd, 1)
+                    except OSError:
+                        ch = b""
+                    if ch in (b"q", b"Q", b"\x1b", b"\x03"):
+                        leave = True
+                        break
+            if leave:
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if old_attr is not None:
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old_attr)
+            except termios.error:
+                pass
+        try:
+            curses.reset_prog_mode()
+            ui.std.clear()
+            ui.std.refresh()
+        except curses.error:
+            pass
+
+
 def monitor_screen(ui, st):
     sel = 0
     while True:
@@ -986,9 +1386,9 @@ def monitor_screen(ui, st):
         px = (ui.w - pw) // 2
         ui.box(top, px, 8, pw, "PILIH MONITOR", pair=PAIR_CYAN)
         actions = [
-            ("1", "watch fastfetch (refresh 2 detik, warna)"),
-            ("2", "watch hp-status (fastfetch + suhu + baterai + jaringan)"),
-            ("3", "Tampilkan hp-status sekali (tanpa watch)"),
+            ("1", "Live fastfetch (refresh 2 detik; q/Esc/Ctrl+C keluar)"),
+            ("2", "Live hp-status (fastfetch + suhu + baterai + jaringan)"),
+            ("3", "Tampilkan hp-status sekali"),
             ("4", "Kembali ke Menu Utama"),
         ]
         for i, (num, text) in enumerate(actions):
@@ -998,13 +1398,17 @@ def monitor_screen(ui, st):
                 ui.put(top + 2 + i, px + 2, line[:pw - 4].ljust(pw - 4), ui.cp(PAIR_SELECT, True))
             else:
                 ui.put(top + 2 + i, px + 2, line[:pw - 4], 0)
-        ui.footer(" Atas/bawah: pilih  |  Enter/angka: jalankan  |  Esc: kembali")
+        ui.footer(" Atas/bawah/PgUp/PgDn: pilih  |  Enter/angka: jalankan  |  Esc: kembali")
         ui.std.refresh()
         ch = ui.std.getch()
         if ch in (curses.KEY_UP, ord("k")):
             sel = (sel - 1) % len(actions)
         elif ch in (curses.KEY_DOWN, ord("j")):
             sel = (sel + 1) % len(actions)
+        elif ch == curses.KEY_PPAGE:
+            sel = max(0, sel - 2)
+        elif ch == curses.KEY_NPAGE:
+            sel = min(len(actions) - 1, sel + 2)
         elif ch in (27, ord("q")):
             return
         elif ch in (ord("1"), ord("2"), ord("3"), ord("4")):
@@ -1012,9 +1416,9 @@ def monitor_screen(ui, st):
             ch = 13
         if ch in (13, 10, curses.KEY_ENTER):
             if sel == 0:
-                suspend_curses_run(ui, ["watch", "-n", "2", "-c", "fastfetch"])
+                live_monitor(ui, "Live fastfetch", ["/usr/bin/fastfetch"], 2.0)
             elif sel == 1:
-                suspend_curses_run(ui, ["watch", "-n", "2", "-c", "hp-status"])
+                live_monitor(ui, "Live hp-status", ["/usr/local/bin/hp-status"], 2.0)
             elif sel == 2:
                 suspend_curses_run(ui, ["sh", "-c", "hp-status; echo; read -rp 'Tekan Enter untuk kembali...' _"])
             else:
@@ -1135,7 +1539,13 @@ def main_curses(stdscr):
             sel = max(0, sel - 1)
             continue
         if ch in (curses.KEY_DOWN, ord("j")):
-            sel = min(6, sel + 1)
+            sel = min(MAIN_COUNT - 1, sel + 1)
+            continue
+        if ch == curses.KEY_PPAGE:
+            sel = max(0, sel - 5)
+            continue
+        if ch == curses.KEY_NPAGE:
+            sel = min(MAIN_COUNT - 1, sel + 5)
             continue
         if ch in (ord("r"), ord("R")):
             st = gather_status()
@@ -1143,8 +1553,11 @@ def main_curses(stdscr):
             continue
         if ch in (ord("q"), ord("Q")):
             return
-        if ch in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6"), ord("7")):
-            sel = int(chr(ch)) - 1
+        if ord("1") <= ch <= ord("9"):
+            sel = ch - ord("1")
+            ch = 13
+        elif ch == ord("0"):
+            sel = 9
             ch = 13
         if ch in (13, 10, curses.KEY_ENTER):
             if sel == 0:
@@ -1156,24 +1569,62 @@ def main_curses(stdscr):
             elif sel == 3:
                 battery_screen(ui, st)
             elif sel == 4:
+                diagnostics_screen(ui, st)
+            elif sel == 5:
+                if confirm_dialog(ui, "Matikan Layar",
+                                  "Matikan layar sekarang? Tekan tombol power untuk bangun kembali."):
+                    try:
+                        with open(PANEL_PATH + "/bl_power", "w") as f:
+                            f.write("4")
+                    except OSError as e:
+                        message_dialog(ui, "Matikan Layar", [f"Gagal mematikan layar: {e}"], pair=PAIR_RED)
+                    else:
+                        subprocess.run(["/usr/local/sbin/idle-power", "--once"], check=False)
+                        while read_file(PANEL_PATH + "/bl_power", "0") == "4":
+                            time.sleep(0.5)
+                        st = gather_status()
+                        last_refresh = time.time()
+            elif sel == 6:
+                both_off = (st["wifi"]["radio"] != "enabled" and
+                            st["wwan"]["radio"] != "enabled")
+                if both_off:
+                    if confirm_dialog(ui, "Mode Pesawat",
+                                      "Matikan mode pesawat? Nyalakan radio WiFi dan data seluler."):
+                        busy_screen(ui, "Menyalakan radio WiFi & data seluler...")
+                        rc, out = run(["nmcli", "radio", "all", "on"], timeout=10)
+                        time.sleep(2)
+                        message_dialog(ui, "Mode Pesawat", [
+                            "Radio WiFi dan data seluler dihidupkan.",
+                        ] + ([out] if out else []), pair=PAIR_GREEN)
+                else:
+                    if confirm_dialog(ui, "Mode Pesawat",
+                                      "Aktifkan mode pesawat? Radio WiFi dan data seluler akan dimatikan.",
+                                      danger=True):
+                        busy_screen(ui, "Mematikan radio WiFi & data seluler...")
+                        rc, out = run(["nmcli", "radio", "all", "off"], timeout=10)
+                        time.sleep(1)
+                        message_dialog(ui, "Mode Pesawat", [
+                            "Radio WiFi dan data seluler dimatikan.",
+                        ] + ([out] if out else []), pair=PAIR_RED)
+            elif sel == 7:
                 if confirm_dialog(ui, "Reboot", "Reboot HP sekarang?", danger=True):
                     EXIT_REDRAW = False
                     curses.endwin()
                     subprocess.run(["sync"])
                     subprocess.call(["systemctl", "reboot"])
                     return
-            elif sel == 5:
+            elif sel == 8:
                 if confirm_dialog(ui, "Shutdown", "Matikan HP sekarang?", danger=True):
                     EXIT_REDRAW = False
                     curses.endwin()
                     subprocess.run(["sync"])
                     subprocess.call(["systemctl", "poweroff"])
                     return
-            elif sel == 6:
+            elif sel == 9:
                 return
             st = gather_status()
             last_refresh = time.time()
-            stdscr.timeout(1500)
+            stdscr.timeout(MAIN_TIMEOUT)
 
 
 def main():
