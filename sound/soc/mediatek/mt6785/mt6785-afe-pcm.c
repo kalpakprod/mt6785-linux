@@ -2333,7 +2333,14 @@ static int mt6785_afe_pcm_dev_probe(struct platform_device *pdev)
 	afe->irq_fs = mt6785_irq_fs;
 	afe->get_dai_fs = mt6785_get_dai_fs;
 	afe->get_memif_pbuf_size = mt6785_get_memif_pbuf_size;
-	afe->memif_32bit_supported = 1;
+	/*
+	 * MT6785's memif has no native 32-bit mode: HD_MODE=2 is an mt8192
+	 * encoding here.  Follow the vendor driver and treat S32_LE as 24-bit
+	 * data in a 32-bit slot (HD_MODE=1 with HDALIGN, see mtk_memif_set_format);
+	 * with memif_32bit_supported=1 the hardware mangles S32 samples into
+	 * crackle while S16_LE is fine.
+	 */
+	afe->memif_32bit_supported = 0;
 
 	afe->runtime_resume = mt6785_afe_runtime_resume;
 	afe->runtime_suspend = mt6785_afe_runtime_suspend;
