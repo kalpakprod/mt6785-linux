@@ -4,8 +4,8 @@ Before=ModemManager.service
 After=systemd-modules-load.service
 
 [Service]
-ExecStartPre=/usr/bin/modprobe rosemary_ccci
-ExecStart=/usr/bin/rosemary-modemd
+ExecStartPre=/sbin/modprobe rosemary_ccci
+ExecStart=/usr/local/bin/rosemary-modemd
 # The WWAN framework does not create the modem's data interface on its own: it must
 # be created with "ip link add ... type wwan". ModemManager's plugin then moves that
 # one interface to whichever ccmni id each PDP context gets. Without it the plugin

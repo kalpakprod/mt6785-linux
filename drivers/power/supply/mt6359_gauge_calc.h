@@ -73,6 +73,18 @@ static inline long long mt6359_car_to_uah(long long car, unsigned int r_fg_mohm)
 }
 
 /*
+ * Charge now, from an anchored point: base_uah is the charge at the anchor and
+ * base_car is the *raw* coulomb counter at the same moment. Both the delta and the
+ * anchor must be in the same units; mixing raw counts with converted uAh is what
+ * made capacity report 17 % while the counter held 82 % of a 5 Ah battery.
+ */
+static inline long long mt6359_anchored_uah(long long base_uah, long long base_car,
+					    long long car, unsigned int r_fg_mohm)
+{
+	return base_uah + mt6359_car_to_uah(car - base_car, r_fg_mohm);
+}
+
+/*
  * A current-register value -> uA, the vendor's own arithmetic
  * (mt6359_gauge.c:250-266): raw * UNIT_FGCURRENT / 100000,
  * * DEFAULT_R_FG / r_fg_value, * car_tune_value / 1000, result in 0.1 mA.

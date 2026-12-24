@@ -5,6 +5,7 @@
 // Copyright (c) 2020 MediaTek Inc.
 // Author: KaiChieh Chuang <kaichieh.chuang@mediatek.com>
 
+#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/kthread.h>
 #include <linux/mfd/mt6397/core.h>
@@ -259,6 +260,45 @@ EXPORT_SYMBOL_GPL(mt6359_set_mtkaif_calibration_phase);
 static void zcd_disable(struct mt6359_priv *priv)
 {
 	regmap_write(priv->regmap, MT6359_ZCD_CON0, 0x0000);
+}
+
+static void zcd_enable(struct mt6359_priv *priv, bool enable, int device)
+{
+	if (enable) {
+		switch (device) {
+		case DEVICE_RCV:
+			regmap_update_bits(priv->regmap,
+					   MT6359_AUDDEC_ANA_CON11,
+					   0x7, 0x2);
+			break;
+		case DEVICE_LO:
+			regmap_update_bits(priv->regmap,
+					   MT6359_AUDDEC_ANA_CON11,
+					   0x7, 0x0);
+			break;
+		case DEVICE_HP:
+		default:
+			regmap_update_bits(priv->regmap,
+					   MT6359_AUDDEC_ANA_CON11,
+					   0x7, 0x1);
+			break;
+		}
+		/* Enable ZCD, for minimize pop noise */
+		/* timeout, 1 = 5ms, 0 = 30ms */
+		regmap_update_bits(priv->regmap, MT6359_ZCD_CON0,
+				   0x1 << 6, 0x0 << 6);
+		regmap_update_bits(priv->regmap, MT6359_ZCD_CON0,
+				   0x3 << 4, 0x0 << 4);
+		regmap_update_bits(priv->regmap, MT6359_ZCD_CON0,
+				   0x7 << 1, 0x5 << 1);
+		regmap_update_bits(priv->regmap, MT6359_ZCD_CON0,
+				   0x1 << 0, 0x1 << 0);
+	} else {
+		regmap_update_bits(priv->regmap, MT6359_AUDDEC_ANA_CON11,
+				   0x7, 0x4);
+		regmap_update_bits(priv->regmap, MT6359_ZCD_CON0,
+				   0xffff, 0x0000);
+	}
 }
 
 static void hp_main_output_ramp(struct mt6359_priv *priv, bool up)
@@ -862,6 +902,9 @@ static int mt_sgen_event(struct snd_soc_dapm_widget *w,
 
 static void mtk_hp_enable(struct mt6359_priv *priv)
 {
+	/* Enable AUD_ZCD */
+	zcd_enable(priv, true, DEVICE_HP);
+
 	if (priv->hp_hifi_mode) {
 		/* Set HP DR bias current optimization, 010: 6uA */
 		regmap_update_bits(priv->regmap, MT6359_AUDDEC_ANA_CON11,
@@ -1045,6 +1088,9 @@ static void mtk_hp_disable(struct mt6359_priv *priv)
 	/* Disable HP aux output stage */
 	regmap_update_bits(priv->regmap, MT6359_AUDDEC_ANA_CON1,
 			   0x3 << 2, 0x0);
+
+	/* Disable AUD_ZCD */
+	zcd_enable(priv, false, DEVICE_HP);
 }
 
 static int mt_hp_event(struct snd_soc_dapm_widget *w,
@@ -1089,6 +1135,9 @@ static int mt_rcv_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
+		/* Enable AUD_ZCD */
+		zcd_enable(priv, true, DEVICE_RCV);
+
 		/* Disable handset short-circuit protection */
 		regmap_write(priv->regmap, MT6359_AUDDEC_ANA_CON6, 0x0010);
 
@@ -1153,6 +1202,9 @@ static int mt_rcv_event(struct snd_soc_dapm_widget *w,
 		/* Disable HS driver bias circuits */
 		regmap_update_bits(priv->regmap, MT6359_AUDDEC_ANA_CON6,
 				   RG_AUDHSPWRUP_IBIAS_VAUDP32_MASK_SFT, 0x0);
+
+		/* Disable AUD_ZCD */
+		zcd_enable(priv, false, DEVICE_RCV);
 		break;
 	default:
 		break;
@@ -1174,6 +1226,9 @@ static int mt_lo_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
+		/* Enable AUD_ZCD */
+		zcd_enable(priv, true, DEVICE_LO);
+
 		/* Disable handset short-circuit protection */
 		regmap_write(priv->regmap, MT6359_AUDDEC_ANA_CON7, 0x0010);
 
@@ -1264,6 +1319,9 @@ static int mt_lo_event(struct snd_soc_dapm_widget *w,
 		/* Disable LO driver bias circuits */
 		regmap_update_bits(priv->regmap, MT6359_AUDDEC_ANA_CON7,
 				   RG_AUDLOLPWRUP_IBIAS_VAUDP32_MASK_SFT, 0x0);
+
+		/* Disable AUD_ZCD */
+		zcd_enable(priv, false, DEVICE_LO);
 		break;
 	default:
 		break;
@@ -2846,11 +2904,44 @@ static int mt6359_codec_init_reg(struct snd_soc_component *cmpnt)
 	return 0;
 }
 
+/* DIAGNOSTIC, NOT FOR UPSTREAM: write-only codec register poke for bring-up experiments */
+static ssize_t mt6359_codec_reg_write(struct file *file,
+				      const char __user *ubuf,
+				      size_t count, loff_t *ppos)
+{
+	struct mt6359_priv *priv = file->private_data;
+	char buf[40];
+	u32 reg, val, rd = 0;
+	int ret;
+
+	if (count >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+	if (sscanf(buf, "%x %x", &reg, &val) != 2)
+		return -EINVAL;
+
+	ret = regmap_write(priv->regmap, reg, val);
+	regmap_read(priv->regmap, reg, &rd);
+	dev_info(priv->dev, "codecreg: wrote %#x to %#x (%d), reads %#x\n",
+		 val, reg, ret, rd);
+	return count;
+}
+
+static const struct file_operations mt6359_codec_reg_fops = {
+	.open = simple_open,
+	.write = mt6359_codec_reg_write,
+	.llseek = noop_llseek,
+};
+
 static int mt6359_codec_probe(struct snd_soc_component *cmpnt)
 {
 	struct mt6359_priv *priv = snd_soc_component_get_drvdata(cmpnt);
 
 	snd_soc_component_init_regmap(cmpnt, priv->regmap);
+	debugfs_create_file("codecreg", 0600, NULL, priv,
+			    &mt6359_codec_reg_fops);
 
 	return mt6359_codec_init_reg(cmpnt);
 }
@@ -2911,13 +3002,22 @@ static int mt6359_sgen_ul_put(struct snd_kcontrol *kcontrol,
 		/* sdm fifo enable */
 		regmap_write(priv->regmap, MT6359_AFUNC_AUD_CON2, 0x000b);
 
+		/*
+		 * Both the DL sgen widgets ("SGEN DL Enable" bit 7 and
+		 * "SGEN MUTE" bit 6, active low) normally set these bits.
+		 * This diagnostic switch drives the generator directly, so
+		 * unmute (bit 6 = 0) and enable the SDM DAC (bit 7 = 1) here.
+		 * Leaving them alone kept the generator muted and disabled.
+		 */
 		regmap_update_bits(priv->regmap, MT6359_AFE_SGEN_CFG0,
-				   0xff3f, 0x0000);
+				   0x00c0, 0x0080);
 		regmap_update_bits(priv->regmap, MT6359_AFE_SGEN_CFG1,
 				   0xffff, 0x0001);
 	} else {
 		regmap_write(priv->regmap, MT6359_AFUNC_AUD_CON2, 0x0000);
 		regmap_write(priv->regmap, MT6359_AFUNC_AUD_CON0, 0xcba0);
+		regmap_update_bits(priv->regmap, MT6359_AFE_SGEN_CFG0,
+				   0x00c0, 0x0040);
 		regmap_update_bits(priv->regmap, MT6359_AFE_SGEN_CFG1,
 				   0xffff, 0x0000);
 	}

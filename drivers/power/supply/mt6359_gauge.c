@@ -357,8 +357,8 @@ static int mt6359_gauge_get_property(struct power_supply *psy,
 		ret = mt6359_gauge_read_car(g, &car);
 		if (ret)
 			return ret;
-		val->intval = g->base_uah +
-			      mt6359_car_to_uah(car - g->base_car, MT6359_R_FG_NOMINAL);
+		val->intval = mt6359_anchored_uah(g->base_uah, g->base_car, car,
+						  MT6359_R_FG_NOMINAL);
 		if (val->intval < 0)
 			val->intval = 0;
 		return 0;
@@ -375,9 +375,10 @@ static int mt6359_gauge_get_property(struct power_supply *psy,
 		ret = mt6359_gauge_read_car(g, &car);
 		if (ret)
 			return ret;
-		car = mt6359_car_to_uah(car, MT6359_R_FG_NOMINAL) - g->base_car +
-		      g->base_uah;
-		val->intval = mt6359_uah_to_capacity(car, g->charge_full_uah);
+		val->intval = mt6359_uah_to_capacity(
+			mt6359_anchored_uah(g->base_uah, g->base_car, car,
+					    MT6359_R_FG_NOMINAL),
+			g->charge_full_uah);
 		return 0;
 	case POWER_SUPPLY_PROP_CHARGE_FULL:
 		val->intval = g->charge_full_uah;
@@ -541,8 +542,8 @@ DEFINE_SHOW_ATTRIBUTE(mt6359_gauge_car);
 static void mt6359_gauge_maybe_reanchor(struct mt6359_gauge *g)
 {
 	long long car, ocv_uv, cur_ua;
-	int cap;
 	long long raw;
+	int cap, vbat_mv = 0;
 
 	if (!g->batt || g->charge_full_uah <= 0)
 		return;
@@ -560,15 +561,16 @@ static void mt6359_gauge_maybe_reanchor(struct mt6359_gauge *g)
 		return;
 	}
 	/*
-	 * The second anchor source, for the boot when the chosen-node value is absent: the
-	 * PMIC's own hardware-latched power-on OCV (MT6359_AUXADC_ADC19, 0x10aa, low 15
-	 * bits plus a ready flag in bit 15 - the register the vendor takes in
-	 * read_hw_ocv_6359_power_on(), mt6359_gauge.c:1199-1224). Its millivolt conversion
-	 * needs the vendor's REG_to_MV_value() reference and divider, which are in no source
-	 * in this repository, so it is used only when the chosen value is missing and its
-	 * raw value is logged with the anchor.
+	 * A rest anchor must use the battery voltage now, not the bootloader's chosen
+	 * OCV from boot: that value stays 4223.7 mV on this phone even after charging,
+	 * so every 180 s rest re-anchored capacity back to 82 % and undid the coulomb
+	 * count. With |I| < 20 mA the live vbat is the rested voltage. Fall back to
+	 * the chosen value (and then the hardware latch) only when the ADC is missing.
 	 */
-	if (mt6359_gauge_chosen_ocv_uV(g->dev, &ocv_uv)) {
+	if (g->vbat &&
+	    iio_read_channel_processed(g->vbat, &vbat_mv) >= 0 && vbat_mv > 3000) {
+		ocv_uv = (long long)vbat_mv * 1000;
+	} else if (mt6359_gauge_chosen_ocv_uV(g->dev, &ocv_uv)) {
 		unsigned int hw_ocv = 0;
 
 		if (regmap_read(g->regmap, 0x10aa, &hw_ocv) || !((hw_ocv >> 15) & 1)) {
@@ -576,7 +578,7 @@ static void mt6359_gauge_maybe_reanchor(struct mt6359_gauge *g)
 			return;
 		}
 		dev_info(g->dev,
-			 "re-anchor: chosen OCV absent, hardware-latched raw %u not converted (no REG_to_MV_value constants)\n",
+			 "re-anchor: no live vbat/chosen OCV, hardware-latched raw %u not converted\n",
 			 hw_ocv & 0x7fff);
 		return;
 	}
@@ -590,7 +592,7 @@ static void mt6359_gauge_maybe_reanchor(struct mt6359_gauge *g)
 	g->anchored = true;
 	g->rest_since_ms = ktime_to_ms(ktime_get_boottime());
 	dev_info(g->dev,
-		 "re-anchored: trigger rest (|I| < %d mA held %d s), OCV %lld uV -> %d %%, counter base %lld\n",
+		 "re-anchored: trigger rest (|I| < %d mA held %d s), live OCV %lld uV -> %d %%, counter base %lld\n",
 		 MT6359_REST_UA / 1000, MT6359_REST_MS / 1000,
 		 ocv_uv, cap, car);
 }
@@ -772,8 +774,7 @@ static int mt6359_gauge_probe(struct platform_device *pdev)
 				 ocv_uv, g->batt->ocv_temp[0], pct);
 			if (pct >= 0) {
 				g->base_uah = g->charge_full_uah * pct / 100;
-				g->base_car = mt6359_car_to_uah(g->last_car,
-								MT6359_R_FG_NOMINAL);
+				g->base_car = g->last_car;	/* raw counts, same units as car */
 				g->anchored = true;
 				dev_info(&pdev->dev,
 					 "capacity anchored at %d %% from LK's %lld uV (%d C)\n",
@@ -816,7 +817,7 @@ static int mt6359_gauge_probe(struct platform_device *pdev)
 			goto no_anchor;
 		}
 		g->base_uah = g->charge_full_uah * pct / 100;
-		g->base_car = mt6359_car_to_uah(g->last_car, MT6359_R_FG_NOMINAL);
+		g->base_car = g->last_car;	/* raw counts, same units as car */
 		g->anchored = true;
 		dev_info(&pdev->dev, "capacity anchored at %d %% (%d uV, %d C)\n",
 			 pct, ocv, g->batt->ocv_temp[0]);

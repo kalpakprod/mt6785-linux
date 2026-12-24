@@ -1,0 +1,12 @@
+[Unit]
+Description=Rotate framebuffer console to landscape, medium font, quiet console
+After=local-fs.target systemd-udev-trigger.service console-setup.service keyboard-setup.service
+Before=getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'dmesg -n 1; echo 1 > /sys/class/graphics/fbcon/rotate_all; setfont -C /dev/tty1 /usr/share/consolefonts/Lat15-Terminus24x12.psf.gz; printf "\033[2J\033[H" > /dev/tty1'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

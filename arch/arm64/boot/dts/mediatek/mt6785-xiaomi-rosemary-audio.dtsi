@@ -43,7 +43,7 @@
  * driver and would be silently ignored here.
  */
 &pmic {
-	accdet {
+	mt6359_accdet: accdet {
 		compatible = "mediatek,mt6359-accdet";
 
 		mediatek,mic-vol = <8>;			/* 2.8 V [L] accdet-mic-vol */
@@ -711,23 +711,27 @@
 		compatible = "mediatek,mt6785-mt6359-sound";
 		model = "Xiaomi POCO M5s";
 		mediatek,platform = <&afe>;
-		mediatek,accdet = <&pmic>;
+		mediatek,accdet = <&mt6359_accdet>;
 		aux-devs = <&spk_amp>, <&rcv_amp>;
-
-		/*
-		 * The board's microphone types, which decide the codec's analog capture settings:
-		 * the codec reads mux_select[MUX_MIC_TYPE_n] from these and its DCC bits follow
-		 * IS_DCC_BASE(mic_type) - vendor mt6359.c:3487-3497, the same condition mainline
-		 * uses (mt6359.c:2439-2452, mt_dcc_clk_connect). Left unset, every type defaults to
-		 * IDLE (mt6359.c:3051-3075 prints "use default (0)"), which is neither of the two
-		 * microphones on the board. AIN0 and AIN2 carry analog electret microphones, so
-		 * both are ACC (1).
-		 */
-		mediatek,mic-type-0 = <1>;
-		mediatek,mic-type-2 = <1>;
 
 		audio-routing =
 			"Spk Amp", "LINEOUT L",
 			"Rcv Amp", "Receiver";
 	};
+};
+
+&mt6359codec {
+	mediatek,dmic-mode = <0>;
+	/*
+	 * AIN0 and AIN2 carry the board's analog microphones. They are DCC
+	 * (direct-coupled), not ACC: the MT6359's analog capture only works
+	 * when the preamplifier DCC block runs. With ACC the codec writes
+	 * 0x2508/0x250a = 0x5341 (DCCEN=0) and leaves DCC_CLK off, and every
+	 * capture is exact zeros with the whole DAPM path powered; with DCC
+	 * the same registers settle at 0x5343 and the microphone is heard.
+	 * The vendor codec defaults to DCC when the property is absent
+	 * (vendor mt6359.c:8206-8209), which is what this board relied on.
+	 */
+	mediatek,mic-type-0 = <3>;
+	mediatek,mic-type-2 = <3>;
 };

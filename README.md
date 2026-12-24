@@ -23,31 +23,32 @@ left. Issues and pull requests with board files are welcome.
 ## Status on rosemary (POCO M5s)
 
 "Works" means checked on the phone, with the evidence named. Anything not checked on the phone is
-not "Works".
+not "Works". Legend: ✅ works, 🟡 partial / in progress, ⬜ untested.
 
 | Feature | State | How it was checked |
 |---|---|---|
-| Boot, flashing (`boot_a` via fastboot) | Works | kernel in `boot_a`; the v0.2.2 kernel ran 5 days without a reboot and without a kernel error after boot |
-| USB networking | Works | SSH over USB gadget Ethernet |
-| Internal storage (UFS) | Works | root filesystem on UFS |
-| Battery / charging | Partial | MT6360 charger controlled (inhibit, input limit), held at 45-50 %: 58 stops at 50 % in 5 days; the percent the gauge reports is not trusted yet |
-| Volume keys, power key | Works | evtest: GPIO volume-down, PMIC home key = volume-up |
-| Haptics (AW8622) | Works | felt on the phone; strength scaling still open |
-| Camera flash (MT6360 FLED) | Partial | channel 1 lights; channel 2 not seen yet |
-| Screen (S6E8FC0 AMOLED, DSI) | Works | 35 of 35 bootloader boots with picture, webcam photo of each; a rare dark-screen fault (2 of ~70 boots before v0.2.0) is not shown gone |
-| Brightness | Works | levels checked on the phone |
-| Touchscreen (FT3418) | Works | touches reported on the phone |
-| Audio | In progress | sound card registers; the audio DSP firmware stalls, no playback |
-| Cameras | Partial | 8 MP IMX355: raw RAW10 frames in memory, colour bars decode correctly; 64 MP OV64B40: chip id read, no frames; no image processing, no focus |
-| Wi-Fi (gen4m) | Works | WPA3 client: 34 of 34 reboots connect and get an address, 32 of 34 reach the internet at once (two single misses, cause not known); Wi-Fi off and on works; one chip start failed in 18 |
-| Wi-Fi hotspot | Works | a laptop joins (WPA2), gets an address and reaches the internet through the phone: 41 Mbit/s down with the USB uplink; sharing the phone's own Wi-Fi connection runs at only ~7 Mbit/s |
-| Bluetooth | Partial | scan finds devices; connections not checked |
-| GPS | Partial | the receiver starts and outputs NMEA, but tracks 0 satellites; the causes already excluded are listed in v0.2.2 |
-| 3D (Mali-G76, Panfrost) | Works | Panfrost renders on the phone |
-| Modem (calls, SMS, data) | In progress | the modem starts and waits for its file service; calls, SMS and data not checked |
-| Sensors (via SCP) | In progress | SCP bring-up |
-| Fingerprint | In progress | not working yet |
-| SD card, IR, NFC, FDE, USB OTG | Untested | |
+| Boot, flashing (`boot_a` via fastboot) | ✅ Works | kernel in `boot_a`; the v0.2.2 kernel ran 5 days without a reboot and without a kernel error after boot |
+| USB networking | ✅ Works | SSH over USB gadget Ethernet |
+| Internal storage (UFS) | ✅ Works | root filesystem on UFS |
+| Battery / charging | 🟡 Partial | MT6360 charger controlled (inhibit, input limit); MT6359 gauge capacity now matches its coulomb counter (~82 %) and stays stable across reboots; `poco-charge-limit` stops at 88 % (`inhibit-charge`) and resumes at 40 % (`auto`) (host-tested; first 88 % stop awaits a full charge) |
+| Volume keys, power key | ✅ Works | evtest: GPIO volume-down, PMIC home key = volume-up |
+| Haptics (AW8622) | ✅ Works | felt on the phone; strength scaling still open |
+| Camera flash (MT6360 FLED) | 🟡 Partial | channel 1 lights; channel 2 not seen yet |
+| Screen (S6E8FC0 AMOLED, DSI) | ✅ Works | MediaTek DRM/KMS drives the panel (`mediatek-drm`, `DSI-1`, 1080x2400@60) and phoc uses `/dev/dri/mediatek-card`; backlight works and the display domain/clocks are managed by DRM; 35 of 35 bootloader boots with picture, webcam photo of each; a rare dark-screen fault (2 of ~70 boots before v0.2.0) is not shown gone |
+| Brightness | ✅ Works | levels checked on the phone |
+| Touchscreen (FT3418) | ✅ Works | touches reported on the phone |
+| Audio | 🟡 Partial | speaker playback (`aplay hw:0,0` and PipeWire) and internal-mic capture (`arecord hw:0,1`) work on MT6785 AFE / MT6359 codec: S32_LE playback is clean after setting `memif_32bit_supported = 0` (MT6785 has no native 32-bit memif; S32_LE maps to HD_MODE=1 + HALIGN=1 like the vendor driver, instead of the mt8192 HD_MODE=2 encoding that mangled samples into crackle); DAPM brings up the full path and the AW87xxx amp plays the 440 Hz test tone through the speaker (confirmed audible); capture returns real microphone signal (non-zero PCM, transients) after the board's mic types are declared DCC (`mediatek,mic-type-0/2 = <3>`) so the codec's preamplifier DC compensation runs; UCM2/PipeWire expose Built-in Audio Speaker and Internal Microphone (no Dummy Output); headphone/earpiece and the audio DSP (SCP) path are not verified/used |
+| Cameras | 🟡 Partial | 8 MP IMX355: raw RAW10 frames in memory, colour bars decode correctly; 64 MP OV64B40: chip id read, no frames; no image processing, no focus |
+| Wi-Fi (gen4m) | ✅ Works | WPA2 client via NetworkManager: auto-connects on boot, and reconnects and scans after suspend/resume (3/3 cycles); earlier: 34/34 reboots connect and get an address, 32 of 34 reach the internet at once (two single misses, cause not known); Wi-Fi off and on works; one chip start failed in 18 |
+| Wi-Fi hotspot | ✅ Works | a laptop joins (WPA2), gets an address and reaches the internet through the phone: 41 Mbit/s down with the USB uplink; sharing the phone's own Wi-Fi connection runs at only ~7 Mbit/s |
+| Bluetooth | 🟡 Partial | scan finds devices; connections not checked |
+| GPS | 🟡 Partial | the receiver starts and outputs NMEA, but tracks 0 satellites; the causes already excluded are listed in v0.2.2 |
+| 3D (Mali-G76, Panfrost) | ✅ Works | Panfrost renders on the phone |
+| Modem (4G LTE mobile data) | ✅ Works | 4G LTE data works for internet: auto-starts at boot through ModemManager (`mtk-ccmni`) and NetworkManager (`3 (3data)`); `rosemary-modemd` sets `AT+ERAT=6,0` so it registers on 4G LTE automatically (access tech `lte`, home registration), gets an IPv4 address and default route on `wwan0` (metric 700), and carries traffic (operator HTTP response reached); 2G/EDGE fallback and suspend/resume reconnect work |
+| Modem (calls, SMS) | 🟡 In progress | modem registers and attaches; calls and SMS not checked |
+| Sensors (via SCP) | 🟡 In progress | SCP bring-up |
+| Fingerprint | 🟡 In progress | not working yet |
+| SD card, IR, NFC, FDE, USB OTG | ⬜ Untested | not checked yet |
 
 ## Branches
 

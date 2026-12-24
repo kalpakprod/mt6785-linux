@@ -56,6 +56,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
@@ -118,13 +121,23 @@
  *
  * (command, seconds to keep retrying it): the AT task starts a moment after the
  * handshake, the SMS task (CMGF) only after the SIM is up.
+ *
+ * AT+CFUN=4 (airplane mode: radio off, SIM powered) is required on this modem
+ * so that it enables VSIM1 over PMIC and reads the SIM; AT+CFUN=0 powers VSIM1
+ * off and leaves AT+CPIN? failing with +CME ERROR: 10.
+ *
+ * AT+ERAT=6,0 selects 2G+3G+4G (ERAT RAT mode 6 = LTE preferred/all RATs; the
+ * modem's shipped default was 2 = GSM+UMTS only, which kept it on EDGE). It only
+ * stores the RAT preference while CFUN=4 keeps the radio off, so ModemManager
+ * comes up on LTE without an extra registration here.
  */
 static const struct {
 	const char *cmd;
 	int retry;
 } at_init[] = {
 	{ "AT", 30 }, { "AT+CMEE=1", 0 }, { "AT+ESIMS=1", 0 }, { "AT+EBOOT=0", 0 },
-	{ "AT+CFUN=0", 0 }, { "AT+CMGF=0", 30 },
+	{ "AT+CFUN=4", 0 }, { "AT+ERAT=6,0", 0 }, { "AT+EDALLOW=1", 0 },
+	{ "AT+CMGF=0", 30 },
 };
 
 #define AT_STEPS ((int)(sizeof(at_init) / sizeof(*at_init)))
@@ -2355,6 +2368,35 @@ static int net_links(char ***links)
 	return n;
 }
 
+/* bring one DPMAIF netdev up; retry while the modem's data path is starting */
+static void net_link_up(const char *syspath)
+{
+	const char *name = strrchr(syspath, '/');
+	struct ifreq ifr;
+	int fd, tries;
+
+	if (!name || !name[1])
+		return;
+	fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return;
+	for (tries = 0; tries < 50; tries++) {
+		memset(&ifr, 0, sizeof(ifr));
+		strncpy(ifr.ifr_name, name + 1, IFNAMSIZ - 1);
+		if (ioctl(fd, SIOCGIFFLAGS, &ifr) == 0) {
+			if (ifr.ifr_flags & IFF_UP)
+				break;
+			ifr.ifr_flags |= IFF_UP;
+			if (ioctl(fd, SIOCSIFFLAGS, &ifr) == 0)
+				break;
+		}
+		usleep(20000);
+	}
+	if (tries == 50)
+		log_msg("link up %s: %s", name + 1, strerror(errno));
+	close(fd);
+}
+
 static void at_finish(struct at *a)
 {
 	char **links, path[320];
@@ -2364,6 +2406,11 @@ static void at_finish(struct at *a)
 		close(a->fd);
 		a->fd = -1;
 	}
+	/* ModemManager rejects a net port that is down; bring the data links up
+	 * before it is told to look at them. */
+	n = net_links(&links);
+	for (i = 0; i < n; i++)
+		net_link_up(links[i]);
 	fd = open(AT_READY, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
 	if (fd < 0) {
 		fprintf(stderr, "%s: %s\n", AT_READY, strerror(errno));
@@ -2371,7 +2418,6 @@ static void at_finish(struct at *a)
 	}
 	close(fd);
 	/* let ModemManager see the AT port and the data links now */
-	n = net_links(&links);
 	for (i = -1; i < n; i++) {
 		FILE *f;
 

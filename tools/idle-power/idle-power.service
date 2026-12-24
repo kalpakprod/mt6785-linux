@@ -1,0 +1,14 @@
+[Unit]
+Description=POCO M5s idle power saver (lowest CPU OPP on blank panel, clean shutdown at 15 %)
+After=sysinit.target local-fs.target
+ConditionPathExists=/sys/class/power_supply/mt6359_fg/capacity
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/idle-power
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

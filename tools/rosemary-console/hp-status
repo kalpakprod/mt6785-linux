@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Ringkasan status HP: fastfetch + suhu + baterai/charger + jaringan
+export TERM="${TERM:-linux}"
+
+fastfetch 2>/dev/null || true
+printf '\n== Suhu =====\n'
+for z in /sys/class/thermal/thermal_zone*; do
+  [ -f "$z/temp" ] || continue
+  t=$(cat "$z/temp" 2>/dev/null || echo 0)
+  printf '  %-22s %3d C\n' "$(cat "$z/type" 2>/dev/null)" "$((t / 1000))"
+done
+
+printf '\n== Baterai / Charger =====\n'
+for p in mt6359_fg mt6360-chg.2.auto; do
+  d="/sys/class/power_supply/$p"
+  [ -d "$d" ] || continue
+  printf '  %s\n' "$p"
+  for n in capacity status current_now voltage_now online charge_behaviour; do
+    [ -f "$d/$n" ] || continue
+    printf '    %-17s %s\n' "$n" "$(cat "$d/$n" 2>/dev/null)"
+  done
+done
+
+printf '\n== Jaringan =====\n'
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status 2>/dev/null \
+  | grep -Ev '^(lo|ap0|wlan1|p2p)' || true
+printf '\n'

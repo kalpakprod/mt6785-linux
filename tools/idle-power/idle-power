@@ -1,0 +1,148 @@
+#!/bin/sh
+# Idle power saver for POCO M5s / rosemary mainline Debian.
+#
+# The board cannot suspend: a suspend attempt aborts with "Wakeup pending"
+# (suspend_stats fail=1, last_failed_errno -16) because the WCN/WiFi and the
+# TCPM keep asserting wakeups, and the DT has no cpu-idle-states, so the CPUs
+# never enter a low-power idle state either. A phone left locked on battery
+# therefore keeps drawing full power and dies in a few hours, which is how the
+# server went down on 2026-12-22 20:13 (phosh: "Battery is Empty").
+#
+# This service does what is left at the software level, and it does not touch
+# WiFi, mobile data or the charger (poco-charge-limit owns the charger):
+#   * while the panel is blank (bl_power == 4), clamp every CPU policy's
+#     scaling_max_freq to cpuinfo_min_freq, so the SoC runs at its lowest OPP
+#     even though this kernel only offers schedutil/ondemand/userspace (there
+#     is no "powersave" governor). The original max is saved under RUNDIR and
+#     restored when the panel lights up again;
+#   * when the panel lights up again, restore the saved scaling_max_freq;
+#   * at or below LOW (default 15 %) on battery, power off cleanly instead of
+#     letting the battery run to 0 %, so ext4 is not left unclean.
+#
+# Options: --once  (one decision pass; used by the host test)
+# Environment: PANEL, CPUFREQ, SYSFS, RUNDIR, CONF, INTERVAL, LOW
+# Config file (sourced if readable): LOW=15
+set -u
+
+PANEL=${PANEL:-/sys/class/backlight/14014000.dsi.0}
+CPUFREQ=${CPUFREQ:-/sys/devices/system/cpu/cpufreq}
+SYSFS=${SYSFS:-/sys/class/power_supply}
+RUNDIR=${RUNDIR:-/var/lib/idle-power}
+CONF=${CONF:-/etc/idle-power.conf}
+INTERVAL=${INTERVAL:-30}
+LOW=${LOW:-15}
+# Set to "0" by the test to avoid powering off the host.
+DO_POWEROFF=${DO_POWEROFF:-1}
+
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+
+log() { printf 'idle-power: %s\n' "$*"; }
+
+panel_blank() {
+	[ -r "$PANEL/bl_power" ] || return 1
+	[ "$(cat "$PANEL/bl_power" 2>/dev/null)" = "4" ]
+}
+
+# Same gauge choice as poco-charge-limit: prefer mt6359_fg, never the
+# voltage-only fuel-gauge stand-in.
+find_battery() {
+	best=
+	for d in "$SYSFS"/*; do
+		[ -d "$d" ] && [ -r "$d/type" ] && [ -r "$d/capacity" ] || continue
+		[ "$(cat "$d/type" 2>/dev/null)" = "Battery" ] || continue
+		cap=$(cat "$d/capacity" 2>/dev/null) || continue
+		case "$cap" in ''|*[!0-9]*) continue ;; esac
+		case "$d" in
+		*mt6359_fg)
+			printf '%s\n' "$d"
+			return 0
+			;;
+		esac
+		[ -n "$best" ] || best=$d
+	done
+	[ -n "$best" ] || return 1
+	printf '%s\n' "$best"
+}
+
+# Pin each policy to its lowest OPP by clamping scaling_max_freq, remembering
+# the original limit so it can be restored exactly.
+clamp_low() {
+	changed=0
+	[ -d "$RUNDIR" ] || mkdir -p "$RUNDIR" 2>/dev/null || true
+	for p in "$CPUFREQ"/policy*; do
+		[ -r "$p/scaling_max_freq" ] && [ -r "$p/cpuinfo_min_freq" ] || continue
+		name=$(basename "$p")
+		save=$RUNDIR/$name.max
+		low=$(cat "$p/cpuinfo_min_freq" 2>/dev/null) || continue
+		cur=$(cat "$p/scaling_max_freq" 2>/dev/null)
+		case "$low" in ''|*[!0-9]*) continue ;; esac
+		[ "$cur" = "$low" ] && continue
+		[ -e "$save" ] || printf '%s\n' "$cur" > "$save" 2>/dev/null || true
+		if printf '%s\n' "$low" > "$p/scaling_max_freq" 2>/dev/null; then
+			changed=$((changed + 1))
+		else
+			log "failed to clamp $(basename "$p") to $low"
+			rm -f "$save" 2>/dev/null || true
+		fi
+	done
+	[ "$changed" -gt 0 ] && log "clamped $changed policies to their lowest OPP"
+	return 0
+}
+
+restore_max() {
+	changed=0
+	for p in "$CPUFREQ"/policy*; do
+		[ -r "$p/scaling_max_freq" ] || continue
+		name=$(basename "$p")
+		save=$RUNDIR/$name.max
+		[ -r "$save" ] || continue
+		want=$(cat "$save" 2>/dev/null)
+		cur=$(cat "$p/scaling_max_freq" 2>/dev/null)
+		[ "$cur" = "$want" ] || {
+			printf '%s\n' "$want" > "$p/scaling_max_freq" 2>/dev/null ||
+				{ log "failed to restore $name to $want"; continue; }
+			changed=$((changed + 1))
+		}
+		rm -f "$save" 2>/dev/null || true
+	done
+	[ "$changed" -gt 0 ] && log "restored $changed policies to full speed"
+	return 0
+}
+
+step() {
+	if panel_blank; then
+		clamp_low
+	else
+		restore_max
+	fi
+
+	bat=$(find_battery) || return 0
+	cap=$(cat "$bat/capacity" 2>/dev/null) || return 0
+	case "$cap" in ''|*[!0-9]*) return 0 ;; esac
+
+	[ "$cap" -le "$LOW" ] || return 0
+	st=$(cat "$bat/status" 2>/dev/null)
+	case "$st" in
+	Charging|Full) return 0 ;;
+	esac
+
+	log "capacity ${cap}% <= LOW=${LOW}%, not charging (${st:-unknown}), powering off"
+	[ "$DO_POWEROFF" = 1 ] || return 0
+	sync
+	systemctl poweroff
+}
+
+if [ "${1:-}" = "--once" ]; then
+	step
+	exit $?
+fi
+
+trap 'exit 0' TERM INT
+
+log "started (LOW=${LOW}%, lowest OPP on blank panel)"
+while :; do
+	step
+	sleep "$INTERVAL" &
+	wait "$!" 2>/dev/null || true
+done

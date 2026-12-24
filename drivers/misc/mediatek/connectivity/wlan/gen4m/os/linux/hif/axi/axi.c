@@ -80,6 +80,7 @@
 #include <linux/mm.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/pm_wakeup.h>
 #include <linux/ioport.h>
 #include <linux/interrupt.h>
 #ifndef CONFIG_X86
@@ -432,6 +433,13 @@ static int axiDmaSetup(struct platform_device *pdev,
 	 */
 	pm_runtime_set_active(&pdev->dev);
 	pm_runtime_enable(&pdev->dev);
+	/*
+	 * With MTK_SCPD_ACTIVE_WAKEUP on CONN, genpd keeps the domain powered
+	 * over s2idle for a wakeup-path device. The firmware and WMT state live
+	 * in CONN, so without this the domain resets under suspend and Wi-Fi
+	 * cannot be re-initialised by the driver on resume.
+	 */
+	device_init_wakeup(&pdev->dev, true);
 
 exit:
 	return ret;

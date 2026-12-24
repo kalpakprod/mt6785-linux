@@ -1,0 +1,4 @@
+# Stable name for the MediaTek DRM KMS device. DRM minor numbers depend on
+# probe order (simpledrm gets card0 first and is removed when mediatek-drm
+# takes over the display aperture), so phoc must not hardcode /dev/dri/card0.
+SUBSYSTEM=="drm", KERNEL=="card*", DRIVERS=="mediatek-drm", SYMLINK+="dri/mediatek-card"

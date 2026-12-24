@@ -329,6 +329,7 @@ struct ap_query_md_feature_v2_1 {
 /* the MD bus protection: step1 BIT(7), step2 BIT(3)|BIT(4) (vendor clk-mt6785-pg.c) */
 #define INFRA_TOPAXI_PROTECTEN	0x220
 #define INFRA_TOPAXI_PROTECTEN_CLR 0x2a4	/* the vendor's protect clears */
+#define INFRA_TOPAXI_PROTECTEN_1_SET 0x2a8
 #define INFRA_TOPAXI_PROTECTEN_1_CLR 0x2ac
 #define INFRA_TOPAXI_PROTECT_STA1 0x228	/* which of those the target acknowledged */
 /* the second MD protect block: step2_1 BIT(6) and its acknowledgement */
@@ -336,6 +337,7 @@ struct ap_query_md_feature_v2_1 {
 #define INFRA_TOPAXI_PROTECT_STA1_1	0x258
 #define INFRA_RST0_PD		0x150
 #define INFRA_RST1_PD		0x154
+#define INFRA_DPMAIF_CTRL_REG	0xc00	/* wakeup source control */
 
 /* the boot-ROM gate: security_ao (0x1001a000) + 0x824..0x830 */
 #define SEC_AO_BROM0		0x824
@@ -553,6 +555,7 @@ void ccci_ports_exit(struct ccci_md *md);
 void ccci_ports_online(struct ccci_md *md, bool on);
 bool ccci_port_recv(struct ccci_md *md, const struct ccci_header *h,
 		    const void *pkt, size_t len);
+bool ccci_ports_ready(struct ccci_md *md);
 
 /* dpmaif.c */
 int rosemary_ccci_dpmaif_init(struct ccci_md *md);

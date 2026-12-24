@@ -110,10 +110,6 @@ static struct snd_soc_jack_pin mt6785_mt6359_jack_pins[] = {
 		.pin = "Headphone Jack",
 		.mask = SND_JACK_HEADPHONE,
 	},
-	{
-		.pin = "Headset Mic",
-		.mask = SND_JACK_MICROPHONE,
-	},
 };
 
 /* The codec's accessory detection, found through mediatek,accdet at probe */
@@ -151,7 +147,7 @@ static const struct snd_soc_dapm_route mt6785_mt6359_routes[] = {
 	 * memif could have carried. These two routes are that link.
 	 */
 	{ "UL1", NULL, "ADDA Capture" },
-	{ "DL1", NULL, "ADDA Playback" },
+	{ "ADDA Playback", NULL, "DL1" },
 
 	/* the codec's analog outputs feed the two side paths */
 	{ "Headphone Jack", NULL, "Headphone L" },
